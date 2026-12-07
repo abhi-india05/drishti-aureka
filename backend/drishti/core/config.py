@@ -9,7 +9,7 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 class Settings:
     db_url: str = os.getenv("DRISHTI_DB_URL", f"sqlite:///{REPO_ROOT / 'data' / 'drishti.db'}")
     scope_file: Path = Path(os.getenv("DRISHTI_SCOPE_FILE", str(REPO_ROOT / "scope.yaml")))
-    scope_secret: str = os.getenv("SCOPE_SECRET", "drishti-hackathon-dev-secret-change-me")
+    scope_secret: str = os.getenv("SCOPE_SECRET", "")
     lab_dir: Path = Path(os.getenv("DRISHTI_LAB_DIR", str(REPO_ROOT / "lab")))
     cache_dir: Path = Path(os.getenv("DRISHTI_CACHE_DIR", str(REPO_ROOT / "data" / "cache")))
     dns_server: str = os.getenv("DRISHTI_DNS_SERVER", "172.28.0.2")

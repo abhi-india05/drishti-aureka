@@ -2,6 +2,7 @@ import hashlib
 import hmac
 import ipaddress
 import json
+from urllib.parse import urlsplit
 from datetime import datetime, timezone
 from pathlib import Path
 import yaml
@@ -20,6 +21,8 @@ def canonical_manifest_bytes(data: dict) -> bytes:
 
 
 def sign_manifest(path: Path, secret: str) -> str:
+    if not secret or len(secret.encode("utf-8")) < 32:
+        raise OutOfScopeError("SCOPE_SECRET must be set to a random value of at least 32 bytes.")
     data = yaml.safe_load(path.read_text(encoding="utf-8"))
     sig = hmac.new(secret.encode(), canonical_manifest_bytes(data), hashlib.sha256).hexdigest()
     data["signature"] = sig
@@ -34,6 +37,8 @@ def _parse_iso(ts: str) -> datetime:
 class ScopeGuard:
     def __init__(self, manifest_path: Path, secret: str, db: Session):
         self.db = db
+        if not secret or len(secret.encode("utf-8")) < 32:
+            raise OutOfScopeError("SCOPE_SECRET must be set to a random value of at least 32 bytes.")
         self.manifest_path = manifest_path
         self.manifest = yaml.safe_load(manifest_path.read_text(encoding="utf-8"))
         expected = hmac.new(
@@ -73,12 +78,48 @@ class ScopeGuard:
         self.db.commit()
 
     def _target_in_scope(self, target: str) -> bool:
-        clean = target.strip().lower().split("://")[-1].split("/")[0].split(":")[0]
+        """Parse hostnames and IP literals safely, including bracketed IPv6 URLs."""
+        raw = target.strip()
+        if not raw:
+            return False
+        try:
+            direct_ip = ipaddress.ip_address(raw)
+            return any(direct_ip.version == net.version and direct_ip in net for net in self.cidrs)
+        except ValueError:
+            pass
+        try:
+            parsed = urlsplit(raw if "://" in raw else f"//{raw}")
+            host = parsed.hostname
+        except ValueError:
+            return False
+        if not host:
+            return False
+        clean = host.rstrip(".").lower()
         try:
             ip = ipaddress.ip_address(clean)
-            return any(ip in net for net in self.cidrs)
+            return any(ip.version == net.version and ip in net for net in self.cidrs)
         except ValueError:
+            # Reject malformed IP-looking strings rather than treating them as DNS names.
+            if any(ch in clean for ch in ":[]"):
+                return False
             return any(clean == d or clean.endswith(f".{d}") for d in self.domains)
+
+    def require_url(self, action: str, url: str, technique: str = "passive") -> None:
+        """Authorize the URL's host before an HTTP client is allowed to request it.
+
+        HTTP clients must keep automatic redirects disabled and call this method
+        again for every redirect target. This check intentionally does not claim
+        to pin DNS resolution to the eventual socket peer.
+        """
+        try:
+            parsed = urlsplit(url)
+            if parsed.scheme.lower() not in {"http", "https"} or not parsed.hostname:
+                raise ValueError("only absolute http(s) URLs are permitted")
+            _ = parsed.port  # Forces validation of malformed ports.
+        except ValueError as exc:
+            self._log(action, url, technique, False, f"invalid URL: {exc}")
+            raise OutOfScopeError(f"Invalid target URL '{url}'.") from exc
+        self.require(action, parsed.hostname, technique)
 
     def require(self, action: str, target: str, technique: str = "passive") -> None:
         if technique not in self.techniques:

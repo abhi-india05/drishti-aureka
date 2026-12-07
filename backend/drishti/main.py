@@ -8,7 +8,7 @@ from drishti.core.config import get_settings
 from drishti.core.db import get_db
 from drishti.core.models import (
     ApiEndpoint, Asset, AttackPath, AuditLog, ChangeEvent, CveRecord,
-    Dependency, Evidence, Finding, Scan, Technology, ThirdParty,
+    Dependency, EntityObservation, Evidence, Finding, Scan, Technology, ThirdParty,
 )
 from drishti.core.scope_guard import verify_audit_chain
 from drishti.engines.graph_risk import build_attack_surface_graph, compute_vendor_blast_radius
@@ -35,9 +35,26 @@ class FeedbackRequest(BaseModel):
 
 
 def _active_at_scan(query, model, scan_id: int | None):
-    if scan_id is not None:
-        return query.filter(model.first_seen_scan <= scan_id, model.last_seen_scan >= scan_id)
-    return query.filter(model.status == "active")
+    """Return entity objects materialised from the selected scan's immutable snapshot."""
+    if scan_id is None:
+        return query.filter(model.status == "active").all()
+    entity_type = {
+        Asset: "asset", Technology: "technology", ApiEndpoint: "api",
+        Finding: "finding", Dependency: "dependency",
+    }.get(model)
+    if not entity_type:
+        return query.filter(model.status == "active").all()
+    observations = (
+        query.session.query(EntityObservation)
+        .filter(
+            EntityObservation.scan_id == scan_id,
+            EntityObservation.entity_type == entity_type,
+        )
+        .all()
+    )
+    # Transient mapped objects preserve the existing response/graph code while
+    # ensuring old scan selections do not display today's mutable ORM values.
+    return [model(id=o.entity_id, **(o.snapshot or {})) for o in observations]
 
 
 @app.get("/health")
@@ -72,9 +89,9 @@ def get_overview(scan_id: int | None = Query(default=None), db: Session = Depend
     target_scan = next((s for s in scans if s.id == scan_id), scans[0]) if scan_id else scans[0]
     sid = target_scan.id
 
-    assets = _active_at_scan(db.query(Asset), Asset, sid).all()
-    findings = _active_at_scan(db.query(Finding), Finding, sid).all()
-    apis = _active_at_scan(db.query(ApiEndpoint), ApiEndpoint, sid).all()
+    assets = _active_at_scan(db.query(Asset), Asset, sid)
+    findings = _active_at_scan(db.query(Finding), Finding, sid)
+    apis = _active_at_scan(db.query(ApiEndpoint), ApiEndpoint, sid)
     tps = db.query(ThirdParty).all()
     changes = db.query(ChangeEvent).filter(ChangeEvent.scan_id == sid).all()
 
@@ -145,7 +162,7 @@ def get_overview(scan_id: int | None = Query(default=None), db: Session = Depend
 
 @app.get("/assets")
 def list_assets(scan_id: int | None = Query(default=None), db: Session = Depends(get_db)):
-    assets = _active_at_scan(db.query(Asset), Asset, scan_id).order_by(Asset.criticality.desc()).all()
+    assets = sorted(_active_at_scan(db.query(Asset), Asset, scan_id), key=lambda a: a.criticality, reverse=True)
     return [
         {
             "id": a.id, "fqdn": a.fqdn, "ip": a.ip, "env": a.env, "env_conf": a.env_conf,
@@ -173,8 +190,8 @@ def submit_feedback(req: FeedbackRequest, db: Session = Depends(get_db)):
 
 @app.get("/apis")
 def list_apis(scan_id: int | None = Query(default=None), db: Session = Depends(get_db)):
-    apis = _active_at_scan(db.query(ApiEndpoint), ApiEndpoint, scan_id).order_by(ApiEndpoint.risk_score.desc()).all()
-    asset_map = {a.id: a for a in db.query(Asset).all()}
+    apis = sorted(_active_at_scan(db.query(ApiEndpoint), ApiEndpoint, scan_id), key=lambda a: a.risk_score, reverse=True)
+    asset_map = {a.id: a for a in _active_at_scan(db.query(Asset), Asset, scan_id)}
     return [
         {
             "id": x.id, "asset": asset_map[x.asset_id].fqdn if x.asset_id in asset_map else "",
@@ -189,8 +206,8 @@ def list_apis(scan_id: int | None = Query(default=None), db: Session = Depends(g
 
 @app.get("/vulnerabilities")
 def list_vulnerabilities(scan_id: int | None = Query(default=None), db: Session = Depends(get_db)):
-    findings = _active_at_scan(db.query(Finding), Finding, scan_id).order_by(Finding.risk_score.desc()).all()
-    asset_map = {a.id: a.fqdn for a in db.query(Asset).all()}
+    findings = sorted(_active_at_scan(db.query(Finding), Finding, scan_id), key=lambda a: a.risk_score, reverse=True)
+    asset_map = {a.id: a.fqdn for a in _active_at_scan(db.query(Asset), Asset, scan_id)}
     cve_map = {c.id: c for c in db.query(CveRecord).all()}
     tech_map = {t.id: t for t in db.query(Technology).all()}
     return [
@@ -244,12 +261,12 @@ def vendor_blast_radius(vendor_id: int, db: Session = Depends(get_db)):
 def get_graph(scan_id: int | None = Query(default=None), db: Session = Depends(get_db)):
     scans = db.query(Scan).filter(Scan.status == "completed").order_by(Scan.id.desc()).all()
     sid = scan_id or (scans[0].id if scans else None)
-    assets = _active_at_scan(db.query(Asset), Asset, sid).all()
-    techs = _active_at_scan(db.query(Technology), Technology, sid).all()
-    findings = _active_at_scan(db.query(Finding), Finding, sid).all()
-    apis = _active_at_scan(db.query(ApiEndpoint), ApiEndpoint, sid).all()
+    assets = _active_at_scan(db.query(Asset), Asset, sid)
+    techs = _active_at_scan(db.query(Technology), Technology, sid)
+    findings = _active_at_scan(db.query(Finding), Finding, sid)
+    apis = _active_at_scan(db.query(ApiEndpoint), ApiEndpoint, sid)
     tps = db.query(ThirdParty).all()
-    deps = _active_at_scan(db.query(Dependency), Dependency, sid).all()
+    deps = _active_at_scan(db.query(Dependency), Dependency, sid)
     paths = db.query(AttackPath).filter(AttackPath.scan_id == sid).all() if sid else []
 
     _, cy = build_attack_surface_graph("Demo Bank Ltd", assets, techs, findings, apis, tps, deps, paths)

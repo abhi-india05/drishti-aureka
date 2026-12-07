@@ -2,7 +2,9 @@ import time
 from datetime import datetime, timezone
 from sqlalchemy.orm import Session
 from drishti.core.config import Settings, get_settings
-from drishti.core.models import Scan
+from drishti.core.models import (
+    ApiEndpoint, Asset, Dependency, EntityObservation, Finding, Scan, Technology,
+)
 from drishti.core.scope_guard import ScopeGuard
 from drishti.llm.gateway import LlmGateway
 from drishti.stages import (
@@ -52,6 +54,23 @@ def run_full_scan(
         ctx.stats["dependencies_discovered"] = s05_third_party.run(ctx)
         s06_risk_paths.run(ctx)
         s08_diff.run(ctx)
+
+        # Persist per-scan presence and state. first_seen/last_seen remain summaries;
+        # they are not sufficient to reconstruct disappearance followed by reappearance.
+        for entity_type, model in (
+            ("asset", Asset), ("technology", Technology), ("api", ApiEndpoint),
+            ("finding", Finding), ("dependency", Dependency),
+        ):
+            for entity in db.query(model).filter(model.status == "active").all():
+                snapshot = {
+                    column.name: getattr(entity, column.name)
+                    for column in model.__table__.columns
+                    if column.name not in {"id"}
+                }
+                db.add(EntityObservation(
+                    scan_id=scan.id, entity_type=entity_type, entity_id=entity.id,
+                    snapshot=snapshot,
+                ))
 
         ctx.stats["duration_sec"] = round(time.perf_counter() - t0, 2)
         scan.status = "completed"

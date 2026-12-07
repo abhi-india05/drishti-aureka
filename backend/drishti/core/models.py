@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 from typing import Optional
 from sqlalchemy import (
-    Boolean, DateTime, Float, ForeignKey, Integer, JSON, String, Text
+    Boolean, DateTime, Float, ForeignKey, Integer, JSON, String, Text, UniqueConstraint
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -195,6 +195,18 @@ class ChangeEvent(Base):
     diff: Mapped[dict] = mapped_column(JSON, default=dict)
     risk_delta: Mapped[float] = mapped_column(Float, default=0.0)
     significance: Mapped[str] = mapped_column(String(16), default="Medium")
+
+
+class EntityObservation(Base):
+    """Immutable per-scan snapshot used for accurate historical presence and state."""
+    __tablename__ = "entity_observations"
+    __table_args__ = (UniqueConstraint("scan_id", "entity_type", "entity_id", name="uq_entity_observation"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    scan_id: Mapped[int] = mapped_column(ForeignKey("scans.id"), index=True)
+    entity_type: Mapped[str] = mapped_column(String(32), index=True)
+    entity_id: Mapped[int] = mapped_column(Integer, index=True)
+    observed_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    snapshot: Mapped[dict] = mapped_column(JSON, default=dict)
 
 
 class LlmCache(Base):

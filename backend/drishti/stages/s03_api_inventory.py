@@ -156,7 +156,8 @@ def run(ctx: ScanContext) -> int:
                 auth_type = "none"
                 if ctx.mode == "lab":
                     try:
-                        r_test = httpx.get(url, timeout=3.0)
+                        ctx.guard.require_url("api_endpoint_probe", url, technique="active_lab")
+                        r_test = httpx.get(url, timeout=3.0, follow_redirects=False)
                         auth_type = "none" if r_test.status_code == 200 else "required"
                     except Exception:
                         pass

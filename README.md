@@ -10,14 +10,17 @@ Drishti continuously discovers, attributes, classifies, monitors, and risk-prior
 - **Ubuntu OpenSSH Backport-Aware CVE Funnel**: Parses `OpenSSH_8.9p1 Ubuntu-3ubuntu0.10`, checks Ubuntu Security Tracker data, and suppresses false positives (`Not applicable`) while retaining 100% of truly exploitable CISA KEV vulnerabilities.
 - **Explainable ML Shadow-Asset Attribution**: Logistic Regression trained on synthetic lab candidates + decoys (with feature dropout & TF-IDF similarity) surfaces shadow assets with exact per-feature contributions (`coef_i * x_i`) and analyst Confirm/Reject feedback.
 - **Supply Chain Attack Paths & Vendor Blast Radius**: Maps third-party scripts (including missing SRI), CSP, CNAME/dangling DNS, MX, and SPF records into a NetworkX/Cytoscape attack surface graph tracing `Vendor -> Asset -> Banking Journey`.
-- **Drishti Bench**: Evaluates metrics `M1–M11` against `lab/ground_truth.yaml` with transparent synthetic-data disclosure.
+- **Drishti Bench**: Evaluates `M1–M13` against `lab/ground_truth.yaml`; product and version accuracy are separate, change-feed coverage is measured, and scan-time results are only applicable to real lab scans. Attribution ECE is reported separately; CVE-verdict calibration remains a known gap.
 
 ## Quickstart (Docker 5-Container Lab + React Dashboard)
 
 ### 1. Boot the Self-Hosted Demo Bank Lab & API
 ```bash
-cp .env.example .env
+# Create a unique per-installation signing secret (do not commit .env).
+printf 'SCOPE_SECRET=%s\nLLM_PROVIDER=none\n' "$(python -c 'import secrets; print(secrets.token_urlsafe(48))')" > .env
 docker compose up -d --build
+# Sign the scope manifest using that secret before the first scan.
+docker compose exec drishti-api python -m drishti.cli scope-sign
 ```
 The self-hosted lab (`demobank.test` on isolated bridge `172.28.0.0/24`) boots `coredns`, `edge-nginx`, `legacy-apache` (`httpd:2.4.49`), `ssh-ubuntu` (Ubuntu 22.04 OpenSSH), `mock-services` (REST/GraphQL/SOAP/CT/RDAP/CDN), and `drishti-api` on `http://127.0.0.1:8000`.
 
@@ -26,7 +29,7 @@ The self-hosted lab (`demobank.test` on isolated bridge `172.28.0.0/24`) boots `
 # Run full lab scan
 docker compose exec drishti-api python -m drishti.cli scan --mode lab
 
-# Compute Drishti Bench scorecard (M1 - M11)
+# Compute Drishti Bench scorecard (M1 - M13)
 docker compose exec drishti-api python -m drishti.cli bench
 
 # Verify tamper-evident audit log chain
@@ -57,5 +60,5 @@ To assess a real domain you own or have written authorisation for:
 ```bash
 cd backend
 pip install -r requirements.txt
-pytest -v
+PYTHONPATH=. pytest -v
 ```

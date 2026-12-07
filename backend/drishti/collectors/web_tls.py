@@ -66,9 +66,10 @@ def probe_http(fqdn: str, guard: ScopeGuard, mode: str = "lab") -> dict:
     if fqdn.startswith("api.") and mode == "lab":
         urls = [f"http://{fqdn}:8001/v1/health", f"http://{fqdn}:8001/openapi.json"] + urls
 
-    with httpx.Client(verify=False, follow_redirects=True, timeout=4.0, headers={"User-Agent": "Drishti-EASM/1.0"}) as client:
+    with httpx.Client(verify=False, follow_redirects=False, timeout=4.0, headers={"User-Agent": "Drishti-EASM/1.0"}) as client:
         for url in urls:
             try:
+                guard.require_url("http_get_probe", url, technique=technique)
                 r = client.get(url)
                 headers = {k.lower(): v for k, v in r.headers.items()}
                 body = r.text[:25000]

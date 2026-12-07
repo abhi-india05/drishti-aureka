@@ -3,7 +3,7 @@ import numpy as np
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics.pairwise import cosine_similarity
-from sklearn.model_selection import StratifiedKFold, cross_val_predict
+from sklearn.model_selection import StratifiedGroupKFold, cross_val_predict
 
 FEATURE_NAMES = [
     "cert_org_match",
@@ -83,6 +83,7 @@ class AttributionModel:
         rng = np.random.default_rng(self.seed)
         X_rows: list[list[float]] = []
         y_rows: list[int] = []
+        groups: list[int] = []
 
         # Positive samples with realistic feature dropout (simulating missing TLS/HTTP/DNS evidence)
         base_pos = positive_features if positive_features else [
@@ -91,9 +92,10 @@ class AttributionModel:
             [1, 0, 1, 0, 1, 0, 1, 0.55],
             [0, 0, 1, 0, 0, 0, 1, 0.20],
         ]
-        for row in base_pos:
+        for base_idx, row in enumerate(base_pos):
             X_rows.append(list(row))
             y_rows.append(1)
+            groups.append(base_idx)
             for _ in range(5):
                 aug = np.array(row, dtype=float)
                 mask = rng.random(len(aug)) > 0.25
@@ -102,6 +104,7 @@ class AttributionModel:
                 aug[-1] = float(np.clip(aug[-1] + rng.normal(0, 0.08), 0.0, 1.0))
                 X_rows.append(aug.tolist())
                 y_rows.append(1)
+                groups.append(base_idx)
 
         # Hard negative decoys (lookalikes, shared CDN hosts, unrelated parked domains)
         decoy_templates = [
@@ -111,18 +114,24 @@ class AttributionModel:
             [0, 0, 0, 0, 0.0, 1, 0, 0.12],  # outbound third-party link
             [0, 0, 0, 0, 1.0, 0, 0, 0.20],  # lookalike blog mentioning bank
         ]
-        for tmpl in decoy_templates:
+        negative_group_offset = len(base_pos)
+        for decoy_idx, tmpl in enumerate(decoy_templates):
             for _ in range(max(4, len(base_pos))):
                 aug = np.array(tmpl, dtype=float)
                 aug[-1] = float(np.clip(aug[-1] + rng.normal(0, 0.07), 0.0, 1.0))
                 X_rows.append(aug.tolist())
                 y_rows.append(0)
+                groups.append(negative_group_offset + decoy_idx)
 
         X = np.array(X_rows, dtype=float)
         y = np.array(y_rows, dtype=int)
 
-        cv = StratifiedKFold(n_splits=5, shuffle=True, random_state=self.seed)
-        oof_probs = cross_val_predict(self.clf, X, y, cv=cv, method="predict_proba")[:, 1]
+        # All augmented variants of one seed example stay in the same fold.
+        # This prevents near-duplicate leakage between train and validation data.
+        cv = StratifiedGroupKFold(n_splits=5, shuffle=True, random_state=self.seed)
+        oof_probs = cross_val_predict(
+            self.clf, X, y, cv=cv, groups=np.asarray(groups), method="predict_proba"
+        )[:, 1]
         oof_preds = (oof_probs >= self.threshold).astype(int)
 
         tp = int(((oof_preds == 1) & (y == 1)).sum())
@@ -152,6 +161,8 @@ class AttributionModel:
             "f1": round(f1, 4),
             "ece": round(float(ece), 4),
             "threshold": self.threshold,
+            "cv_strategy": "StratifiedGroupKFold",
+            "cv_groups": len(set(groups)),
             "reliability_bins": bins_data,
             "synthetic_disclosure": "Trained and cross-validated on synthetic lab candidates + decoys with feature dropout.",
         }
