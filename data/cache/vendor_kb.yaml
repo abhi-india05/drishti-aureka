@@ -1,0 +1,61 @@
+vendors:
+  - name: VendorAnalyticsCDN
+    patterns: ["vendor-cdn.demobank.test"]
+    category: Analytics & CDN
+    sensitivity: 4
+    criticality: 4
+  - name: Razorpay
+    patterns: ["razorpay.com", "razorpay.test"]
+    category: Payment Gateway
+    sensitivity: 5
+    criticality: 5
+  - name: Salesforce
+    patterns: ["salesforce.com", "_spf.salesforce.com"]
+    category: CRM
+    sensitivity: 4
+    criticality: 4
+  - name: AWS S3
+    patterns: ["s3.amazonaws.com", "amazonaws.com"]
+    category: Cloud Storage
+    sensitivity: 4
+    criticality: 4
+  - name: jsDelivr CDN
+    patterns: ["cdn.jsdelivr.net"]
+    category: Public CDN
+    sensitivity: 3
+    criticality: 3
+  - name: SecureSaaS Mail
+    patterns: ["securesaas.test"]
+    category: Email Gateway
+    sensitivity: 4
+    criticality: 4
+  - name: VendorPages
+    patterns: ["vendor-pages.test"]
+    category: Marketing SaaS
+    sensitivity: 2
+    criticality: 2
+  - name: Cloudflare
+    patterns: ["cloudflare.com", "cloudflare.net"]
+    category: CDN / WAF
+    sensitivity: 4
+    criticality: 5
+  - name: Microsoft Azure
+    patterns: ["azurewebsites.net", "blob.core.windows.net"]
+    category: Cloud Infrastructure
+    sensitivity: 4
+    criticality: 5
+  - name: Google Analytics
+    patterns: ["google-analytics.com", "googletagmanager.com"]
+    category: Analytics
+    sensitivity: 3
+    criticality: 2
+  - name: Twilio / SMS Gateway
+    patterns: ["twilio.com", "msg91.com"]
+    category: OTP & SMS Gateway
+    sensitivity: 5
+    criticality: 5
+  - name: Karza / Signzy eKYC
+    patterns: ["karza.in", "signzy.tech"]
+    category: eKYC Provider
+    sensitivity: 5
+    criticality: 5

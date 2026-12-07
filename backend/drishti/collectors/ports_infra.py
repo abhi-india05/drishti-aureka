@@ -1,0 +1,108 @@
+import shutil
+import socket
+import subprocess
+import xml.etree.ElementTree as ET
+import httpx
+from drishti.core.scope_guard import ScopeGuard
+
+
+def _tcp_banner(ip: str, port: int) -> str:
+    try:
+        with socket.create_connection((ip, port), timeout=1.5) as s:
+            s.settimeout(1.5)
+            if port in (80, 8001, 8080):
+                s.sendall(b"HEAD / HTTP/1.0\r\nHost: localhost\r\n\r\n")
+            data = s.recv(256)
+            return data.decode("utf-8", errors="ignore").strip().splitlines()[0] if data else ""
+    except Exception:
+        return ""
+
+
+def scan_ports_lab(ip: str, fqdn: str, guard: ScopeGuard) -> list[dict]:
+    """Scans common ports in Lab Mode using nmap -sV (or pure-Python TCP banner grabber fallback)."""
+    guard.require("port_service_scan", ip, technique="active_lab")
+    ports_found: list[dict] = []
+
+    nmap_bin = shutil.which("nmap")
+    if nmap_bin:
+        try:
+            proc = subprocess.run(
+                [nmap_bin, "-sV", "-Pn", "-p", "22,80,443,8001", "-oX", "-", ip],
+                capture_output=True, text=True, timeout=20
+            )
+            if proc.returncode == 0 and proc.stdout.strip():
+                root = ET.fromstring(proc.stdout)
+                for p in root.findall(".//port"):
+                    state = p.find("state")
+                    if state is not None and state.attrib.get("state") == "open":
+                        svc = p.find("service")
+                        prod = svc.attrib.get("product", "") if svc is not None else ""
+                        ver = svc.attrib.get("version", "") if svc is not None else ""
+                        extra = svc.attrib.get("extrainfo", "") if svc is not None else ""
+                        banner = " ".join(x for x in [prod, ver, extra] if x).strip()
+                        ports_found.append({
+                            "port": int(p.attrib["portid"]),
+                            "proto": p.attrib.get("protocol", "tcp"),
+                            "service": svc.attrib.get("name", "unknown") if svc is not None else "unknown",
+                            "banner": banner,
+                        })
+                if ports_found:
+                    return ports_found
+        except Exception:
+            pass
+
+    # Pure-Python TCP banner fallback
+    for port, svc in [(22, "ssh"), (80, "http"), (443, "https"), (8001, "http-api")]:
+        try:
+            with socket.create_connection((ip, port), timeout=1.0):
+                banner = _tcp_banner(ip, port) if port != 443 else "TLS/HTTPS"
+                ports_found.append({"port": port, "proto": "tcp", "service": svc, "banner": banner})
+        except Exception:
+            continue
+    return ports_found
+
+
+def collect_infra_passive(ip: str | None, fqdn: str, dns_records: list[dict], headers: dict, guard: ScopeGuard, mode: str) -> tuple[dict, list[dict]]:
+    """Maps ASN, cloud provider, CDN/WAF, DNS provider, and passive ports via Shodan InternetDB in passive_live mode."""
+    infra = {
+        "asn": "AS64512" if mode == "lab" else "unknown",
+        "as_org": "DemoBank-AS-IN" if mode == "lab" else "unknown",
+        "cloud": "none",
+        "cdn_waf": "none",
+        "dns_provider": "CoreDNS (Self-Hosted)" if mode == "lab" else "unknown",
+    }
+    passive_ports: list[dict] = []
+
+    # Cloud / CDN detection from CNAMEs and HTTP headers
+    cnames = [r["value"].lower() for r in dns_records if "CNAME" in r["rtype"]]
+    for c in cnames:
+        if "amazonaws.com" in c or "s3." in c:
+            infra["cloud"] = "AWS S3"
+        elif "azurewebsites.net" in c or "windows.net" in c:
+            infra["cloud"] = "Microsoft Azure"
+        elif "cloudfront.net" in c:
+            infra["cdn_waf"] = "AWS CloudFront"
+        elif "cloudflare" in c:
+            infra["cdn_waf"] = "Cloudflare"
+
+    hdr_keys = {k.lower(): v.lower() for k, v in headers.items()}
+    if "cf-ray" in hdr_keys:
+        infra["cdn_waf"] = "Cloudflare"
+    elif "x-amz-cf-id" in hdr_keys:
+        infra["cdn_waf"] = "AWS CloudFront"
+
+    if mode == "passive_live" and ip:
+        guard.require("internetdb_lookup", ip, technique="passive")
+        try:
+            with httpx.Client(timeout=5.0) as client:
+                r = client.get(f"https://internetdb.shodan.io/{ip}")
+                if r.status_code == 200:
+                    data = r.json()
+                    for p in data.get("ports", []):
+                        passive_ports.append({"port": p, "proto": "tcp", "service": "internetdb", "banner": ""})
+                    infra["cpes"] = data.get("cpes", [])
+                    infra["tags"] = data.get("tags", [])
+        except Exception:
+            pass
+
+    return infra, passive_ports

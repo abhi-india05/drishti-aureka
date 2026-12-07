@@ -1,0 +1,14 @@
+demobank.test:53 {
+    file /etc/coredns/db.demobank.test
+    reload 5s
+    transfer {
+        to *
+    }
+    log
+    errors
+}
+
+.:53 {
+    forward . 8.8.8.8 1.1.1.1
+    cache 30
+}

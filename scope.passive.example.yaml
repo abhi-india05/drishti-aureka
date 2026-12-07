@@ -1,0 +1,9 @@
+org: Authorised Example Org
+domains:
+  - example.com
+cidrs: []
+techniques:
+  - passive
+valid_from: "2026-01-01T00:00:00Z"
+valid_to: "2027-12-31T23:59:59Z"
+signature: ""

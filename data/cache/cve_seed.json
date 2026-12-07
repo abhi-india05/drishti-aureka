@@ -1,0 +1,198 @@
+[
+  {
+    "id": "CVE-2021-41773",
+    "vendor": "apache",
+    "product": "http_server",
+    "description": "A flaw was found in a change made to path normalization in Apache HTTP Server 2.4.49. An attacker could use a path traversal attack to map URLs to files outside the directories configured by Alias-like directives.",
+    "cvss": 9.8,
+    "vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+    "configs": [
+      {
+        "start_inc": "2.4.49",
+        "end_inc": "2.4.49"
+      }
+    ]
+  },
+  {
+    "id": "CVE-2021-42013",
+    "vendor": "apache",
+    "product": "http_server",
+    "description": "It was found that the fix for CVE-2021-41773 in Apache HTTP Server 2.4.49 was insufficient. An attacker could use a path traversal attack to map URLs to files outside expected document root.",
+    "cvss": 9.8,
+    "vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+    "configs": [
+      {
+        "start_inc": "2.4.49",
+        "end_inc": "2.4.50"
+      }
+    ]
+  },
+  {
+    "id": "CVE-2021-40438",
+    "vendor": "apache",
+    "product": "http_server",
+    "description": "A crafted request uri-path can cause mod_proxy in Apache HTTP Server 2.4.48 and earlier (and misconfigured 2.4.49) to forward the request to an origin server chosen by the remote user. Requires mod_proxy enabled.",
+    "cvss": 9.0,
+    "vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:C/C:H/I:H/A:H",
+    "configs": [
+      {
+        "start_inc": "2.4.0",
+        "end_inc": "2.4.49"
+      }
+    ]
+  },
+  {
+    "id": "CVE-2022-22720",
+    "vendor": "apache",
+    "product": "http_server",
+    "description": "Apache HTTP Server 2.4.52 and earlier fails to close inbound connection when errors are encountered discarding the request body, exposing the server to HTTP Request Smuggling.",
+    "cvss": 9.8,
+    "vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+    "configs": [
+      {
+        "start_inc": "2.4.0",
+        "end_inc": "2.4.52"
+      }
+    ]
+  },
+  {
+    "id": "CVE-2020-11984",
+    "vendor": "apache",
+    "product": "http_server",
+    "description": "Apache HTTP Server 2.4.32 to 2.4.44 info disclosure and RCE when mod_proxy_uwsgi is enabled.",
+    "cvss": 9.8,
+    "vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+    "configs": [
+      {
+        "start_inc": "2.4.32",
+        "end_inc": "2.4.44"
+      }
+    ]
+  },
+  {
+    "id": "CVE-2023-38408",
+    "vendor": "openbsd",
+    "product": "openssh",
+    "description": "The PKCS#11 feature in ssh-agent in OpenSSH before 9.3p2 has an insufficiently trustworthy search path, leading to remote code execution if an agent is forwarded to an attacker-controlled system.",
+    "cvss": 9.8,
+    "vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+    "configs": [
+      {
+        "start_inc": "5.5",
+        "end_exc": "9.3.2"
+      }
+    ]
+  },
+  {
+    "id": "CVE-2023-48795",
+    "vendor": "openbsd",
+    "product": "openssh",
+    "description": "The SSH transport protocol with certain OpenSSH extensions (OpenSSH before 9.6) allows remote attackers to bypass integrity checks (Terrapin prefix truncation attack).",
+    "cvss": 5.9,
+    "vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:H/A:N",
+    "configs": [
+      {
+        "start_inc": "6.0",
+        "end_exc": "9.6"
+      }
+    ]
+  },
+  {
+    "id": "CVE-2023-51385",
+    "vendor": "openbsd",
+    "product": "openssh",
+    "description": "In ssh in OpenSSH before 9.6, OS command injection might occur if a user name or host name has shell metacharacters and ProxyCommand is used.",
+    "cvss": 6.5,
+    "vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:L/I:L/A:N",
+    "configs": [
+      {
+        "start_inc": "6.0",
+        "end_exc": "9.6"
+      }
+    ]
+  },
+  {
+    "id": "CVE-2024-6387",
+    "vendor": "openbsd",
+    "product": "openssh",
+    "description": "A signal handler race condition was found in OpenSSH's server (sshd), where a client does not authenticate within LoginGraceTime seconds (regreSSHion) affecting 8.5p1 to <9.8p1.",
+    "cvss": 8.1,
+    "vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:H",
+    "configs": [
+      {
+        "start_inc": "8.5",
+        "end_exc": "9.8"
+      }
+    ]
+  },
+  {
+    "id": "CVE-2021-41617",
+    "vendor": "openbsd",
+    "product": "openssh",
+    "description": "sshd in OpenSSH 6.2 through 8.x before 9.0, when certain non-default configurations are used (AuthorizedKeysCommand), allows local privilege escalation.",
+    "cvss": 7.0,
+    "vector": "CVSS:3.1/AV:L/AC:H/PR:L/UI:N/S:U/C:H/I:H/A:H",
+    "configs": [
+      {
+        "start_inc": "6.2",
+        "end_exc": "9.0"
+      }
+    ]
+  },
+  {
+    "id": "CVE-2020-11022",
+    "vendor": "jquery",
+    "product": "jquery",
+    "description": "In jQuery versions greater than or equal to 1.2 and before 3.5.0, passing HTML from untrusted sources to DOM manipulation methods may execute untrusted code (XSS).",
+    "cvss": 6.1,
+    "vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:L/A:N",
+    "configs": [
+      {
+        "start_inc": "1.2.0",
+        "end_exc": "3.5.0"
+      }
+    ]
+  },
+  {
+    "id": "CVE-2020-11023",
+    "vendor": "jquery",
+    "product": "jquery",
+    "description": "In jQuery versions greater than or equal to 1.0.3 and before 3.5.0, passing HTML containing <option> elements from untrusted sources may execute untrusted code (XSS).",
+    "cvss": 6.1,
+    "vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:L/A:N",
+    "configs": [
+      {
+        "start_inc": "1.0.3",
+        "end_exc": "3.5.0"
+      }
+    ]
+  },
+  {
+    "id": "CVE-2022-41741",
+    "vendor": "f5",
+    "product": "nginx",
+    "description": "NGINX Open Source before 1.23.2 has a vulnerability in the ngx_http_mp4_module that allows a local attacker to corrupt worker memory.",
+    "cvss": 7.0,
+    "vector": "CVSS:3.1/AV:L/AC:H/PR:L/UI:N/S:U/C:H/I:H/A:H",
+    "configs": [
+      {
+        "start_inc": "1.0.7",
+        "end_exc": "1.23.2"
+      }
+    ]
+  },
+  {
+    "id": "CVE-2024-7347",
+    "vendor": "f5",
+    "product": "nginx",
+    "description": "Buffer over-read in ngx_http_mp4_module in NGINX Open Source up to 1.27.0 when processing specially crafted mp4 files. Requires ngx_http_mp4_module.",
+    "cvss": 5.5,
+    "vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:L",
+    "configs": [
+      {
+        "start_inc": "1.5.13",
+        "end_inc": "1.27.9"
+      }
+    ]
+  }
+]

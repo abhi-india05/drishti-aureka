@@ -1,0 +1,11 @@
+fqdn,owner,criticality,notes
+www.demobank.test,Digital Marketing,2,Public corporate website
+netbanking.demobank.test,Retail Banking,5,Primary customer login & UPI portal
+uat.demobank.test,QA Engineering,3,UAT staging portal
+dev.demobank.test,Platform Eng,2,Development environment
+qa.demobank.test,QA Engineering,2,QA environment
+legacy.demobank.test,Core Banking,4,Legacy customer portal
+ssh.demobank.test,Infra Ops,4,Bastion OpenSSH server
+api.demobank.test,API Platform,5,Partner & mobile API gateway
+docs.demobank.test,Digital Marketing,2,Cloud object storage documentation bucket
+promo.demobank.test,Digital Marketing,1,Campaign landing page CNAME

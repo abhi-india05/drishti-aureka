@@ -1,0 +1,21 @@
+mappings:
+  cve:
+    - "RBI Cyber Security Framework (Patch & Vulnerability Management)"
+    - "CERT-In Directions 2022 (Timely Remediation)"
+  missing_sri:
+    - "PCI DSS v4.0 Req 6.4.3 (Payment Page Script Integrity)"
+    - "RBI Master Direction on IT Outsourcing"
+  dangling_cname:
+    - "RBI Cyber Security Framework (DNS & Brand Protection)"
+  permissive_spf:
+    - "RBI Cyber Security Framework (Anti-Phishing & Email Auth)"
+  exposed_nonprod:
+    - "RBI Master Direction on IT Governance (Environment Segregation)"
+  undocumented_api:
+    - "RBI Digital Payment Security Controls (API Governance)"
+  graphql_introspection:
+    - "OWASP API Security Top 10 (API9 Improper Inventory)"
+  shadow_asset:
+    - "RBI Cyber Security Framework (Asset Inventory & Classification)"
+  cert_expiring:
+    - "RBI Digital Payment Security Controls (TLS Lifecycle)"

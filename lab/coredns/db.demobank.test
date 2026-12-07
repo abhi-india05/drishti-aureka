@@ -1,0 +1,32 @@
+$ORIGIN demobank.test.
+$TTL 60
+@               IN SOA  ns1.demobank.test. secops.demobank.test. 2026120501 60 60 60 60
+@               IN NS   ns1.demobank.test.
+ns1             IN A    172.28.0.2
+
+; Production & Non-Prod Web Assets (via edge-nginx)
+www             IN A    172.28.0.10
+netbanking      IN A    172.28.0.10
+uat             IN A    172.28.0.10
+dev             IN A    172.28.0.10
+qa              IN A    172.28.0.10
+
+; Shadow Asset (absent from known_inventory.csv)
+kyc-partner     IN A    172.28.0.10
+
+; Legacy & Infrastructure Targets
+legacy          IN A    172.28.0.11
+ssh             IN A    172.28.0.12
+
+; APIs & Mock Internet Services
+api             IN A    172.28.0.13
+vendor-cdn      IN A    172.28.0.13
+
+; Cloud Asset (Task 1 cloud discovery)
+docs            IN CNAME demobank-docs.s3.amazonaws.com.
+
+; Supply Chain / Hygiene Findings (AP-2 Dangling CNAME & AP-3 Permissive SPF)
+promo           IN CNAME unclaimed-landing.vendor-pages.test.
+@               IN MX 10 mail-gw.securesaas.test.
+@               IN TXT "v=spf1 include:_spf.salesforce.com include:spf.razorpay.test +all"
+@               IN TXT "google-site-verification=demobank-demo-token"

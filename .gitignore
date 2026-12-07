@@ -1,0 +1,180 @@
+# ============================================================
+# Drishti — Git ignore rules
+# Keep source code, reproducible lab fixtures, benchmark data,
+# reference intelligence caches, and documentation in Git.
+# ============================================================
+
+# ----------------------------
+# Secrets and local environment
+# ----------------------------
+.env
+.env.*
+!.env.example
+!.env.template
+!.env.sample
+
+# Local signed scope manifest (environment-specific).
+# Keep safe templates such as scope.passive.example.yaml tracked.
+scope.yaml
+scope.local.yaml
+scope.*.local.yaml
+
+# Private keys, credentials, certificates' private material
+*.key
+*.pem
+*.p12
+*.pfx
+*.keystore
+*.jks
+id_rsa
+id_ed25519
+id_ecdsa
+*.secret
+*.secrets
+secrets/
+.secret/
+
+# Allow public demo certificates if tracked intentionally.
+!lab/nginx/certs/*.crt
+!lab/nginx/certs/*.cer
+!lab/nginx/certs/*.pem
+
+# ----------------------------
+# Python
+# ----------------------------
+__pycache__/
+*.py[cod]
+*$py.class
+*.pyd
+.Python
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.pytype/
+.hypothesis/
+.tox/
+.nox/
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
+pytestdebug.log
+*.egg
+*.egg-info/
+.eggs/
+wheels/
+dist/
+build/
+pip-wheel-metadata/
+
+# Virtual environments
+.venv/
+venv/
+env/
+ENV/
+.conda/
+
+# ----------------------------
+# Node / frontend
+# ----------------------------
+node_modules/
+.npm/
+.pnpm-store/
+.yarn/
+.yarn/*
+!.yarn/patches/
+!.yarn/plugins/
+!.yarn/releases/
+!.yarn/versions/
+
+# Build outputs (retain package manifests and lockfiles)
+frontend/dist/
+frontend/build/
+frontend/.vite/
+frontend/coverage/
+*.tsbuildinfo
+
+# ----------------------------
+# Runtime data and databases
+# Keep data/cache seed fixtures tracked.
+# Ignore only generated local state.
+# ----------------------------
+data/*.db
+data/*.db-*
+data/*.sqlite
+data/*.sqlite3
+data/*.sqlite-*
+data/runtime/
+data/generated/
+data/output/
+data/exports/
+*.sqlite
+*.sqlite3
+*.db
+*.db-wal
+*.db-shm
+
+# ----------------------------
+# Logs, temporary files and reports
+# ----------------------------
+*.log
+logs/
+tmp/
+temp/
+.cache/
+.cache-*/
+*.tmp
+*.temp
+*.swp
+*.swo
+*~
+*.bak
+*.orig
+*.rej
+
+# Generated reports / local exports
+reports/generated/
+artifacts/
+outputs/
+exports/
+
+# ----------------------------
+# Docker / container local state
+# ----------------------------
+.docker/
+docker-data/
+volumes/
+*.pid
+
+# ----------------------------
+# IDE and editor files
+# ----------------------------
+.vscode/
+.idea/
+*.iml
+*.sublime-workspace
+*.sublime-project
+.history/
+.project
+.classpath
+.settings/
+
+# ----------------------------
+# Operating system files
+# ----------------------------
+.DS_Store
+.AppleDouble
+.LSOverride
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+
+# ----------------------------
+# Local tooling / environment
+# ----------------------------
+.python-version
+.tool-versions.local
+.envrc.local
+.direnv/
+docs

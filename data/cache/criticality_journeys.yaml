@@ -1,0 +1,32 @@
+rules:
+  - pattern: "netbanking"
+    criticality: 5
+    journeys: ["Retail NetBanking", "UPI & Payments"]
+  - pattern: "api"
+    criticality: 5
+    journeys: ["Mobile & Partner APIs", "UPI & Payments"]
+  - pattern: "kyc"
+    criticality: 5
+    journeys: ["Digital eKYC Onboarding"]
+  - pattern: "legacy"
+    criticality: 4
+    journeys: ["Legacy Core Portal"]
+  - pattern: "ssh"
+    criticality: 4
+    journeys: ["Infrastructure Bastion"]
+  - pattern: "uat|dev|qa"
+    criticality: 3
+    journeys: ["Non-Production SDLC"]
+  - pattern: "www|docs|promo"
+    criticality: 2
+    journeys: ["Corporate Web & Marketing"]
+
+journey_importance:
+  "Retail NetBanking": 5
+  "UPI & Payments": 5
+  "Mobile & Partner APIs": 5
+  "Digital eKYC Onboarding": 5
+  "Legacy Core Portal": 4
+  "Infrastructure Bastion": 4
+  "Non-Production SDLC": 3
+  "Corporate Web & Marketing": 2

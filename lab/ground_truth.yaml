@@ -1,0 +1,53 @@
+org: Demo Bank Ltd
+assets:
+  - {fqdn: www.demobank.test, env: Production, in_inventory: true, shadow: false, owned: true}
+  - {fqdn: netbanking.demobank.test, env: Production, in_inventory: true, shadow: false, owned: true}
+  - {fqdn: kyc-partner.demobank.test, env: Production, in_inventory: false, shadow: true, owned: true}
+  - {fqdn: uat.demobank.test, env: UAT, in_inventory: true, shadow: false, owned: true}
+  - {fqdn: dev.demobank.test, env: Development, in_inventory: true, shadow: false, owned: true}
+  - {fqdn: qa.demobank.test, env: QA, in_inventory: true, shadow: false, owned: true}
+  - {fqdn: legacy.demobank.test, env: Production, in_inventory: true, shadow: false, owned: true}
+  - {fqdn: ssh.demobank.test, env: Production, in_inventory: true, shadow: false, owned: true}
+  - {fqdn: api.demobank.test, env: Production, in_inventory: true, shadow: false, owned: true}
+  - {fqdn: docs.demobank.test, env: Production, in_inventory: true, shadow: false, owned: true}
+  - {fqdn: promo.demobank.test, env: Production, in_inventory: true, shadow: false, owned: true}
+
+decoys:
+  - {fqdn: demobank-offers.external.test, owned: false}
+  - {fqdn: secure-demobank-verify.other.test, owned: false}
+
+technologies:
+  - {asset: legacy.demobank.test, product: http_server, version: "2.4.49"}
+  - {asset: ssh.demobank.test, product: openssh, version: "8.9p1"}
+  - {asset: www.demobank.test, product: nginx, version: "1.27"}
+  - {asset: netbanking.demobank.test, product: jquery, version: "3.4.1"}
+
+apis:
+  - {asset: api.demobank.test, type: REST, path: /v2/accounts, documented: true}
+  - {asset: api.demobank.test, type: REST, path: /internal/export, documented: false}
+  - {asset: api.demobank.test, type: GraphQL, path: /graphql, documented: true}
+  - {asset: api.demobank.test, type: SOAP, path: /service, documented: true}
+
+third_parties:
+  - {asset: netbanking.demobank.test, vendor: VendorAnalyticsCDN, kind: script}
+  - {asset: netbanking.demobank.test, vendor: Razorpay, kind: csp}
+  - {asset: www.demobank.test, vendor: Salesforce, kind: spf}
+  - {asset: docs.demobank.test, vendor: AWS S3, kind: cname}
+
+cve_labels:
+  - {asset: legacy.demobank.test, cve: CVE-2021-41773, applicable: true, reason: "Path traversal & RCE in Apache 2.4.49 (CISA KEV)"}
+  - {asset: legacy.demobank.test, cve: CVE-2021-42013, applicable: true, reason: "Incomplete fix for path traversal in Apache 2.4.49 (CISA KEV)"}
+  - {asset: legacy.demobank.test, cve: CVE-2021-40438, applicable: false, reason: "Requires mod_proxy which is not enabled on legacy host"}
+  - {asset: legacy.demobank.test, cve: CVE-2022-22720, applicable: true, reason: "HTTP request smuggling in Apache <=2.4.52"}
+  - {asset: legacy.demobank.test, cve: CVE-2020-11984, applicable: false, reason: "Requires mod_proxy_uwsgi; version 2.4.49 is outside affected range"}
+  - {asset: ssh.demobank.test, cve: CVE-2023-38408, applicable: false, reason: "Patched by Ubuntu backport in 3ubuntu0.3+ (ssh-agent forwarding RCE)"}
+  - {asset: ssh.demobank.test, cve: CVE-2023-48795, applicable: false, reason: "Terrapin attack patched by Ubuntu backport in 3ubuntu0.6+"}
+  - {asset: ssh.demobank.test, cve: CVE-2023-51385, applicable: false, reason: "Command injection patched by Ubuntu backport in 3ubuntu0.6+"}
+  - {asset: ssh.demobank.test, cve: CVE-2024-6387, applicable: false, reason: "regreSSHion patched by Ubuntu backport in 3ubuntu0.10+"}
+  - {asset: ssh.demobank.test, cve: CVE-2021-41617, applicable: false, reason: "Local privilege escalation requiring AuthorizedKeysCommand; not internet-reachable"}
+  - {asset: netbanking.demobank.test, cve: CVE-2020-11022, applicable: true, reason: "XSS in jQuery <3.5.0 htmlPrefilter"}
+  - {asset: netbanking.demobank.test, cve: CVE-2020-11023, applicable: true, reason: "XSS in jQuery <3.5.0 option elements"}
+  - {asset: www.demobank.test, cve: CVE-2020-11022, applicable: true, reason: "XSS in jQuery <3.5.0 on www"}
+  - {asset: www.demobank.test, cve: CVE-2020-11023, applicable: true, reason: "XSS in jQuery <3.5.0 on www"}
+  - {asset: www.demobank.test, cve: CVE-2022-41741, applicable: false, reason: "Requires ngx_http_mp4_module and version <1.23.2"}
+  - {asset: www.demobank.test, cve: CVE-2024-7347, applicable: false, reason: "Requires ngx_http_mp4_module which is not detected"}

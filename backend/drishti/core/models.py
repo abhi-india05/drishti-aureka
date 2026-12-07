@@ -1,0 +1,205 @@
+from datetime import datetime, timezone
+from typing import Optional
+from sqlalchemy import (
+    Boolean, DateTime, Float, ForeignKey, Integer, JSON, String, Text
+)
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+
+def utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+class Scan(Base):
+    __tablename__ = "scans"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    mode: Mapped[str] = mapped_column(String(32))  # "lab" | "passive_live" | "fixture"
+    status: Mapped[str] = mapped_column(String(32), default="running")
+    started_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    finished_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    stats: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
+class AuditLog(Base):
+    __tablename__ = "audit_log"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    ts: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    action: Mapped[str] = mapped_column(String(64))
+    target: Mapped[str] = mapped_column(String(255))
+    technique: Mapped[str] = mapped_column(String(32))  # "passive" | "active_lab"
+    allowed: Mapped[bool] = mapped_column(Boolean)
+    reason: Mapped[str] = mapped_column(String(255), default="ok")
+    prev_hash: Mapped[str] = mapped_column(String(64))
+    row_hash: Mapped[str] = mapped_column(String(64))
+
+
+class Asset(Base):
+    __tablename__ = "assets"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    fqdn: Mapped[str] = mapped_column(String(255), unique=True, index=True)
+    ip: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    dns_records: Mapped[list] = mapped_column(JSON, default=list)
+    cert_info: Mapped[dict] = mapped_column(JSON, default=dict)
+    infra_info: Mapped[dict] = mapped_column(JSON, default=dict)
+    ports: Mapped[list] = mapped_column(JSON, default=list)
+    http_meta: Mapped[dict] = mapped_column(JSON, default=dict)
+    in_inventory: Mapped[bool] = mapped_column(Boolean, default=False)
+    attribution_score: Mapped[float] = mapped_column(Float, default=0.0)
+    attribution_expl: Mapped[list] = mapped_column(JSON, default=list)
+    is_shadow: Mapped[bool] = mapped_column(Boolean, default=False)
+    analyst_label: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    env: Mapped[str] = mapped_column(String(32), default="Unknown")
+    env_conf: Mapped[float] = mapped_column(Float, default=0.0)
+    criticality: Mapped[int] = mapped_column(Integer, default=2)
+    journeys: Mapped[list] = mapped_column(JSON, default=list)
+    first_seen_scan: Mapped[int] = mapped_column(Integer, index=True)
+    last_seen_scan: Mapped[int] = mapped_column(Integer, index=True)
+    status: Mapped[str] = mapped_column(String(16), default="active")
+
+
+class Technology(Base):
+    __tablename__ = "technologies"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    asset_id: Mapped[int] = mapped_column(ForeignKey("assets.id"), index=True)
+    product: Mapped[str] = mapped_column(String(128))
+    vendor: Mapped[str] = mapped_column(String(128))
+    version: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    upstream_version: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    distro: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    distro_pkg_rev: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    cpe: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    category: Mapped[str] = mapped_column(String(64))
+    confidence: Mapped[float] = mapped_column(Float, default=0.0)
+    first_seen_scan: Mapped[int] = mapped_column(Integer)
+    last_seen_scan: Mapped[int] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String(16), default="active")
+
+
+class ApiEndpoint(Base):
+    __tablename__ = "apis"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    asset_id: Mapped[int] = mapped_column(ForeignKey("assets.id"), index=True)
+    api_type: Mapped[str] = mapped_column(String(32))  # REST | GraphQL | SOAP
+    base_url: Mapped[str] = mapped_column(String(512))
+    version: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    docs_url: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)
+    auth_type: Mapped[str] = mapped_column(String(64), default="unknown")
+    exposure: Mapped[str] = mapped_column(String(32), default="public")
+    documented: Mapped[bool] = mapped_column(Boolean, default=True)
+    endpoints: Mapped[list] = mapped_column(JSON, default=list)
+    risk_score: Mapped[float] = mapped_column(Float, default=0.0)
+    confidence: Mapped[float] = mapped_column(Float, default=0.0)
+    first_seen_scan: Mapped[int] = mapped_column(Integer)
+    last_seen_scan: Mapped[int] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String(16), default="active")
+
+
+class CveRecord(Base):
+    __tablename__ = "cves"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    vendor: Mapped[str] = mapped_column(String(128), default="")
+    product: Mapped[str] = mapped_column(String(128), default="")
+    description: Mapped[str] = mapped_column(Text)
+    cvss: Mapped[float] = mapped_column(Float, default=0.0)
+    vector: Mapped[str] = mapped_column(String(128), default="")
+    epss: Mapped[float] = mapped_column(Float, default=0.0)
+    kev: Mapped[bool] = mapped_column(Boolean, default=False)
+    configs: Mapped[list] = mapped_column(JSON, default=list)
+
+
+class Finding(Base):
+    __tablename__ = "findings"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    kind: Mapped[str] = mapped_column(String(32), index=True)
+    asset_id: Mapped[int] = mapped_column(ForeignKey("assets.id"), index=True)
+    tech_id: Mapped[Optional[int]] = mapped_column(ForeignKey("technologies.id"), nullable=True)
+    cve_id: Mapped[Optional[str]] = mapped_column(ForeignKey("cves.id"), nullable=True)
+    title: Mapped[str] = mapped_column(String(255))
+    in_raw_set: Mapped[bool] = mapped_column(Boolean, default=True)
+    verdict: Mapped[str] = mapped_column(String(32), default="Applicable")
+    signals: Mapped[dict] = mapped_column(JSON, default=dict)
+    rationale: Mapped[str] = mapped_column(Text, default="")
+    confidence: Mapped[float] = mapped_column(Float, default=0.0)
+    severity: Mapped[str] = mapped_column(String(16), default="Medium")
+    risk_score: Mapped[float] = mapped_column(Float, default=0.0)
+    risk_breakdown: Mapped[dict] = mapped_column(JSON, default=dict)
+    compliance_tags: Mapped[list] = mapped_column(JSON, default=list)
+    remediation_action: Mapped[str] = mapped_column(String(255), default="")
+    first_seen_scan: Mapped[int] = mapped_column(Integer)
+    last_seen_scan: Mapped[int] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String(16), default="active")
+
+
+class ThirdParty(Base):
+    __tablename__ = "third_parties"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    name: Mapped[str] = mapped_column(String(128), unique=True)
+    domain_pattern: Mapped[str] = mapped_column(String(255))
+    category: Mapped[str] = mapped_column(String(64), default="unclassified")
+    sensitivity: Mapped[int] = mapped_column(Integer, default=3)
+    criticality: Mapped[int] = mapped_column(Integer, default=3)
+    risk_score: Mapped[float] = mapped_column(Float, default=0.0)
+
+
+class Dependency(Base):
+    __tablename__ = "dependencies"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    asset_id: Mapped[int] = mapped_column(ForeignKey("assets.id"), index=True)
+    third_party_id: Mapped[int] = mapped_column(ForeignKey("third_parties.id"), index=True)
+    kind: Mapped[str] = mapped_column(String(32))
+    detail: Mapped[str] = mapped_column(String(512))
+    has_sri: Mapped[Optional[bool]] = mapped_column(Boolean, nullable=True)
+    confidence: Mapped[float] = mapped_column(Float, default=0.9)
+    first_seen_scan: Mapped[int] = mapped_column(Integer)
+    last_seen_scan: Mapped[int] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String(16), default="active")
+
+
+class AttackPath(Base):
+    __tablename__ = "attack_paths"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    scan_id: Mapped[int] = mapped_column(ForeignKey("scans.id"), index=True)
+    pattern: Mapped[str] = mapped_column(String(32))
+    title: Mapped[str] = mapped_column(String(255))
+    nodes: Mapped[list] = mapped_column(JSON, default=list)
+    likelihood: Mapped[float] = mapped_column(Float, default=0.0)
+    impact: Mapped[float] = mapped_column(Float, default=0.0)
+    score: Mapped[float] = mapped_column(Float, default=0.0)
+    narrative: Mapped[str] = mapped_column(Text, default="")
+
+
+class Evidence(Base):
+    __tablename__ = "evidence"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    scan_id: Mapped[int] = mapped_column(ForeignKey("scans.id"), index=True)
+    subject_type: Mapped[str] = mapped_column(String(32), index=True)
+    subject_id: Mapped[int] = mapped_column(Integer, index=True)
+    source: Mapped[str] = mapped_column(String(64))
+    method: Mapped[str] = mapped_column(String(64))
+    raw: Mapped[dict] = mapped_column(JSON, default=dict)
+    weight: Mapped[float] = mapped_column(Float, default=0.8)
+    observed_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class ChangeEvent(Base):
+    __tablename__ = "change_events"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    scan_id: Mapped[int] = mapped_column(ForeignKey("scans.id"), index=True)
+    entity_type: Mapped[str] = mapped_column(String(32))
+    entity_key: Mapped[str] = mapped_column(String(255))
+    event_type: Mapped[str] = mapped_column(String(16))  # NEW | REMOVED | CHANGED
+    diff: Mapped[dict] = mapped_column(JSON, default=dict)
+    risk_delta: Mapped[float] = mapped_column(Float, default=0.0)
+    significance: Mapped[str] = mapped_column(String(16), default="Medium")
+
+
+class LlmCache(Base):
+    __tablename__ = "llm_cache"
+    prompt_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    response: Mapped[dict] = mapped_column(JSON)
+    provider: Mapped[str] = mapped_column(String(32))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)

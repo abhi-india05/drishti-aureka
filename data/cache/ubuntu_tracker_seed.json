@@ -1,0 +1,22 @@
+{
+  "openssh": {
+    "ubuntu": {
+      "CVE-2023-38408": {
+        "fixed_rev": "3ubuntu0.3",
+        "advisory": "USN-6249-1"
+      },
+      "CVE-2023-48795": {
+        "fixed_rev": "3ubuntu0.6",
+        "advisory": "USN-6567-1"
+      },
+      "CVE-2023-51385": {
+        "fixed_rev": "3ubuntu0.6",
+        "advisory": "USN-6567-1"
+      },
+      "CVE-2024-6387": {
+        "fixed_rev": "3ubuntu0.10",
+        "advisory": "USN-6859-1"
+      }
+    }
+  }
+}

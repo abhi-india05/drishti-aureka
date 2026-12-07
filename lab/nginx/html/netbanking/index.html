@@ -1,0 +1,22 @@
+<!doctype html>
+<html>
+<head>
+  <title>Demo Bank NetBanking Login</title>
+  <meta name="analytics-id" content="GTM-DEMOBANK01">
+  <!-- Planted AP-1: Third-party script on login/payment page WITHOUT SRI -->
+  <script src="http://vendor-cdn.demobank.test:8001/cdn/analytics-widget.js"></script>
+  <script src="http://vendor-cdn.demobank.test:8001/cdn/jquery-3.4.1.min.js"></script>
+</head>
+<body>
+  <h1>Demo Bank NetBanking & UPI Login</h1>
+  <form action="/login" method="post">
+    <input name="customer_id" placeholder="Customer ID">
+    <input type="password" name="password">
+    <button type="submit">Sign In</button>
+  </form>
+  <script>
+    const EXPORT_URL = "http://api.demobank.test:8001/internal/export";
+    const V2_URL = "http://api.demobank.test:8001/v2/accounts";
+  </script>
+</body>
+</html>
