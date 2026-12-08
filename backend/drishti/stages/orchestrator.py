@@ -29,7 +29,7 @@ def run_full_scan(
     t0 = time.perf_counter()
 
     guard = ScopeGuard(cfg.scope_file, cfg.scope_secret, db)
-    llm = LlmGateway(db, cfg)
+    llm = LlmGateway(db, cfg, guard)
 
     scan = Scan(mode=mode, status="running", stats={})
     db.add(scan)

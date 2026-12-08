@@ -1,9 +1,9 @@
-import socket
-import httpx
+import ipaddress
 import dns.query
 import dns.resolver
 import dns.zone
 from drishti.core.scope_guard import ScopeGuard, OutOfScopeError
+from drishti.core.scoped_http import scoped_request
 
 
 def _make_resolver(dns_server: str | None = None) -> dns.resolver.Resolver:
@@ -20,6 +20,14 @@ def discover_subdomains_lab(domain: str, guard: ScopeGuard, dns_server: str) -> 
     Returns (in_scope_candidates, out_of_scope_decoys_for_attribution_bench).
     """
     guard.require("dns_axfr", domain, technique="active_lab")
+    try:
+        ipaddress.ip_address(dns_server)
+    except ValueError:
+        guard.reject(
+            "dns_axfr_server", dns_server, "active_lab",
+            "DNS server must be a literal IP address",
+        )
+    guard.require("dns_axfr_server", dns_server, technique="active_lab")
     discovered: dict[str, list[dict]] = {}
     decoys: list[dict] = []
 
@@ -39,18 +47,21 @@ def discover_subdomains_lab(domain: str, guard: ScopeGuard, dns_server: str) -> 
     # 2. Mock CT log (crt.sh JSON format)
     ct_host = f"api.{domain}"
     try:
-        guard.require("mock_ct_fetch", ct_host, technique="passive")
-        with httpx.Client(timeout=4.0) as client:
-            r = client.get(f"http://{ct_host}:8001/mock/ct")
-            if r.status_code == 200:
-                for entry in r.json():
-                    names = [n.strip().lower() for n in entry.get("name_value", "").splitlines() if n.strip()]
-                    for fqdn in names:
-                        if fqdn.endswith(f".{domain}") or fqdn == domain:
-                            if fqdn not in (domain, f"ns1.{domain}", f"vendor-cdn.{domain}"):
-                                discovered.setdefault(fqdn, []).append({"source": "ct_log", "issuer": entry.get("issuer_name")})
-                        else:
-                            decoys.append({"fqdn": fqdn, "issuer": entry.get("issuer_name"), "source": "ct_log"})
+        r = scoped_request(
+            guard, "mock_ct_fetch", f"http://{ct_host}:8001/mock/ct",
+            technique="passive", timeout=4.0,
+        )
+        if r.status_code == 200:
+            for entry in r.json():
+                names = [n.strip().lower() for n in entry.get("name_value", "").splitlines() if n.strip()]
+                for fqdn in names:
+                    if fqdn.endswith(f".{domain}") or fqdn == domain:
+                        if fqdn not in (domain, f"ns1.{domain}", f"vendor-cdn.{domain}"):
+                            discovered.setdefault(fqdn, []).append({"source": "ct_log", "issuer": entry.get("issuer_name")})
+                    else:
+                        decoys.append({"fqdn": fqdn, "issuer": entry.get("issuer_name"), "source": "ct_log"})
+    except OutOfScopeError:
+        raise
     except Exception:
         pass
 
@@ -63,16 +74,22 @@ def discover_subdomains_passive_live(domain: str, guard: ScopeGuard) -> tuple[li
     guard.require("ct_passive_lookup", domain, technique="passive")
     discovered: dict[str, list[dict]] = {domain: [{"source": "seed_domain"}]}
     try:
-        with httpx.Client(timeout=12.0, headers={"User-Agent": "Drishti-EASM/1.0"}) as client:
-            r = client.get(f"https://crt.sh/?q=%25.{domain}&output=json")
-            if r.status_code == 200:
-                for row in r.json()[:150]:
-                    for name in str(row.get("name_value", "")).splitlines():
-                        fqdn = name.strip().lower().lstrip("*.")
-                        if fqdn.endswith(f".{domain}") or fqdn == domain:
-                            discovered.setdefault(fqdn, []).append(
-                                {"source": "crt.sh", "issuer": row.get("issuer_name", "")}
-                            )
+        r = scoped_request(
+            guard, "ct_provider_fetch",
+            f"https://crt.sh/?q=%25.{domain}&output=json",
+            technique="passive", timeout=12.0,
+            headers={"User-Agent": "Drishti-EASM/1.0"},
+        )
+        if r.status_code == 200:
+            for row in r.json()[:150]:
+                for name in str(row.get("name_value", "")).splitlines():
+                    fqdn = name.strip().lower().lstrip("*.")
+                    if fqdn.endswith(f".{domain}") or fqdn == domain:
+                        discovered.setdefault(fqdn, []).append(
+                            {"source": "crt.sh", "issuer": row.get("issuer_name", "")}
+                        )
+    except OutOfScopeError:
+        raise
     except Exception:
         pass
     return [{"fqdn": k, "sources": v} for k, v in sorted(discovered.items())[:25]], []
@@ -81,6 +98,8 @@ def discover_subdomains_passive_live(domain: str, guard: ScopeGuard) -> tuple[li
 def collect_dns_records(fqdn: str, guard: ScopeGuard, dns_server: str | None = None) -> tuple[str | None, list[dict]]:
     guard.require("dns_resolve", fqdn, technique="passive")
     resolver = _make_resolver(dns_server)
+    for nameserver in resolver.nameservers:
+        guard.require("dns_resolver_contact", str(nameserver), technique="passive")
     records: list[dict] = []
     primary_ip: str | None = None
 
@@ -107,9 +126,6 @@ def collect_dns_records(fqdn: str, guard: ScopeGuard, dns_server: str | None = N
             except Exception:
                 continue
 
-    if primary_ip is None:
-        try:
-            primary_ip = socket.gethostbyname(fqdn)
-        except Exception:
-            pass
+    if primary_ip is not None and dns_server is not None and not guard._target_in_scope(primary_ip):
+        primary_ip = None
     return primary_ip, records

@@ -3,7 +3,8 @@ import numpy as np
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics.pairwise import cosine_similarity
-from sklearn.model_selection import StratifiedGroupKFold, cross_val_predict
+from sklearn.model_selection import StratifiedGroupKFold
+from sklearn.base import clone
 
 FEATURE_NAMES = [
     "cert_org_match",
@@ -76,7 +77,9 @@ class AttributionModel:
     def __init__(self, threshold: float = 0.65, seed: int = 42):
         self.threshold = threshold
         self.seed = seed
-        self.clf = LogisticRegression(C=1.5, max_iter=500, random_state=seed)
+        self.clf = LogisticRegression(
+            C=1.5, max_iter=500, random_state=seed, class_weight="balanced"
+        )
         self.cv_metrics: dict = {}
 
     def fit_synthetic_and_evaluate(self, positive_features: list[list[float]]) -> dict:
@@ -129,14 +132,49 @@ class AttributionModel:
         # All augmented variants of one seed example stay in the same fold.
         # This prevents near-duplicate leakage between train and validation data.
         cv = StratifiedGroupKFold(n_splits=5, shuffle=True, random_state=self.seed)
-        oof_probs = cross_val_predict(
-            self.clf, X, y, cv=cv, groups=np.asarray(groups), method="predict_proba"
-        )[:, 1]
+        oof_probs = np.zeros(len(y), dtype=float)
+        fold_metrics = []
+        fold_f1 = []
+        for fold_index, (train_idx, test_idx) in enumerate(
+            cv.split(X, y, groups=np.asarray(groups)), start=1
+        ):
+            fold_clf = clone(self.clf)
+            fold_clf.fit(X[train_idx], y[train_idx])
+            fold_probs = fold_clf.predict_proba(X[test_idx])[:, 1]
+            oof_probs[test_idx] = fold_probs
+            fold_preds = (fold_probs >= self.threshold).astype(int)
+
+            fold_tp = int(((fold_preds == 1) & (y[test_idx] == 1)).sum())
+            fold_fp = int(((fold_preds == 1) & (y[test_idx] == 0)).sum())
+            fold_fn = int(((fold_preds == 0) & (y[test_idx] == 1)).sum())
+            fold_tn = int(((fold_preds == 0) & (y[test_idx] == 0)).sum())
+            fold_precision = fold_tp / max(1, fold_tp + fold_fp)
+            fold_recall = fold_tp / max(1, fold_tp + fold_fn)
+            fold_score = (
+                2 * fold_precision * fold_recall
+                / max(1e-9, fold_precision + fold_recall)
+            )
+            fold_f1.append(fold_score)
+            fold_metrics.append({
+                "fold": fold_index,
+                "train_samples": int(len(train_idx)),
+                "test_samples": int(len(test_idx)),
+                "test_positive_samples": int(y[test_idx].sum()),
+                "test_negative_samples": int((y[test_idx] == 0).sum()),
+                "test_groups": sorted({int(groups[i]) for i in test_idx}),
+                "confusion_matrix": {
+                    "tn": fold_tn, "fp": fold_fp, "fn": fold_fn, "tp": fold_tp,
+                },
+                "precision": round(fold_precision, 4),
+                "recall": round(fold_recall, 4),
+                "f1": round(fold_score, 4),
+            })
         oof_preds = (oof_probs >= self.threshold).astype(int)
 
         tp = int(((oof_preds == 1) & (y == 1)).sum())
         fp = int(((oof_preds == 1) & (y == 0)).sum())
         fn = int(((oof_preds == 0) & (y == 1)).sum())
+        tn = int(((oof_preds == 0) & (y == 0)).sum())
         prec = tp / max(1, tp + fp)
         rec = tp / max(1, tp + fn)
         f1 = 2 * prec * rec / max(1e-9, prec + rec)
@@ -163,6 +201,16 @@ class AttributionModel:
             "threshold": self.threshold,
             "cv_strategy": "StratifiedGroupKFold",
             "cv_groups": len(set(groups)),
+            "class_weight": "balanced",
+            "sample_counts": {
+                "total": int(len(y)),
+                "positive": int(y.sum()),
+                "negative": int((y == 0).sum()),
+            },
+            "confusion_matrix": {"tn": tn, "fp": fp, "fn": fn, "tp": tp},
+            "fold_f1_mean": round(float(np.mean(fold_f1)), 4),
+            "fold_f1_std": round(float(np.std(fold_f1)), 4),
+            "fold_metrics": fold_metrics,
             "reliability_bins": bins_data,
             "synthetic_disclosure": "Trained and cross-validated on synthetic lab candidates + decoys with feature dropout.",
         }

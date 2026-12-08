@@ -24,6 +24,18 @@ docker compose exec drishti-api python -m drishti.cli scope-sign
 ```
 The self-hosted lab (`demobank.test` on isolated bridge `172.28.0.0/24`) boots `coredns`, `edge-nginx`, `legacy-apache` (`httpd:2.4.49`), `ssh-ubuntu` (Ubuntu 22.04 OpenSSH), `mock-services` (REST/GraphQL/SOAP/CT/RDAP/CDN), and `drishti-api` on `http://127.0.0.1:8000`.
 
+The Docker deployment stores SQLite in the Docker-managed `drishti_db` volume; reference caches remain in `./data/cache`. To make a consistent online backup, run:
+```bash
+docker compose exec -T drishti-api python -c "import sqlite3; src=sqlite3.connect('/var/lib/drishti/drishti.db'); dst=sqlite3.connect('/cache/drishti-backup.sqlite3'); src.backup(dst); dst.close(); src.close()"
+```
+Keep the backup outside the database volume. To restore, stop the API, use a one-off container to restore it through SQLite's backup API, and restart the API:
+```bash
+docker compose stop drishti-api
+docker compose run --rm --no-deps --entrypoint python drishti-api -c "import sqlite3; src=sqlite3.connect('file:/cache/drishti-backup.sqlite3?mode=ro', uri=True); dst=sqlite3.connect('/var/lib/drishti/drishti.db'); src.backup(dst); dst.close(); src.close()"
+docker compose up -d drishti-api
+```
+Do not copy only the main database file from a live WAL database with filesystem tools.
+
 ### 2. Run a Scan & Benchmark
 ```bash
 # Run full lab scan

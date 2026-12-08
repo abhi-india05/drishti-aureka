@@ -1,4 +1,7 @@
+from collections.abc import Generator
 from pathlib import Path
+from functools import lru_cache
+from sqlalchemy.engine import make_url
 from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker, Session
 from drishti.core.config import get_settings
@@ -7,29 +10,44 @@ from drishti.core.models import Base
 
 def build_engine(db_url: str | None = None):
     url = db_url or get_settings().db_url
-    if url.startswith("sqlite:///"):
-        db_file = Path(url.replace("sqlite:///", "", 1))
-        if str(db_file) != ":memory:":
-            db_file.parent.mkdir(parents=True, exist_ok=True)
-    engine = create_engine(url, connect_args={"check_same_thread": False})
+    parsed_url = make_url(url)
+    connect_args = {}
+    is_sqlite = parsed_url.get_backend_name() == "sqlite"
+    if is_sqlite:
+        db_file = parsed_url.database
+        if db_file and db_file != ":memory:":
+            Path(db_file).expanduser().resolve().parent.mkdir(parents=True, exist_ok=True)
+        connect_args = {"check_same_thread": False, "timeout": 30}
+    engine = create_engine(url, connect_args=connect_args)
 
-    @event.listens_for(engine, "connect")
-    def _set_sqlite_pragmas(dbapi_conn, _):
-        cursor = dbapi_conn.cursor()
-        cursor.execute("PRAGMA journal_mode=WAL;")
-        cursor.execute("PRAGMA foreign_keys=ON;")
-        cursor.close()
+    if is_sqlite:
+        @event.listens_for(engine, "connect")
+        def _set_sqlite_pragmas(dbapi_conn, _):
+            cursor = dbapi_conn.cursor()
+            cursor.execute("PRAGMA busy_timeout=30000;")
+            cursor.execute("PRAGMA foreign_keys=ON;")
+            cursor.close()
+
+        with engine.connect() as connection:
+            journal_mode = connection.exec_driver_sql("PRAGMA journal_mode=WAL;").scalar_one()
+            if parsed_url.database != ":memory:" and journal_mode.lower() != "wal":
+                raise RuntimeError(f"SQLite WAL mode unavailable (got {journal_mode!r}).")
 
     Base.metadata.create_all(engine)
     return engine
 
 
-def get_session_factory(db_url: str | None = None):
+@lru_cache(maxsize=16)
+def _session_factory_for_url(db_url: str):
     engine = build_engine(db_url)
     return sessionmaker(bind=engine, autoflush=False, autocommit=False)
 
 
-def get_db() -> Session:
+def get_session_factory(db_url: str | None = None):
+    return _session_factory_for_url(db_url or get_settings().db_url)
+
+
+def get_db() -> Generator[Session, None, None]:
     SessionLocal = get_session_factory()
     db = SessionLocal()
     try:

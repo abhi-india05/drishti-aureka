@@ -2,8 +2,8 @@ import shutil
 import socket
 import subprocess
 import xml.etree.ElementTree as ET
-import httpx
-from drishti.core.scope_guard import ScopeGuard
+from drishti.core.scope_guard import OutOfScopeError, ScopeGuard
+from drishti.core.scoped_http import scoped_request
 
 
 def _tcp_banner(ip: str, port: int) -> str:
@@ -27,7 +27,7 @@ def scan_ports_lab(ip: str, fqdn: str, guard: ScopeGuard) -> list[dict]:
     if nmap_bin:
         try:
             proc = subprocess.run(
-                [nmap_bin, "-sV", "-Pn", "-p", "22,80,443,8001", "-oX", "-", ip],
+                [nmap_bin, "-sV", "-Pn", "-n", "-p", "22,80,443,8001", "-oX", "-", ip],
                 capture_output=True, text=True, timeout=20
             )
             if proc.returncode == 0 and proc.stdout.strip():
@@ -94,14 +94,19 @@ def collect_infra_passive(ip: str | None, fqdn: str, dns_records: list[dict], he
     if mode == "passive_live" and ip:
         guard.require("internetdb_lookup", ip, technique="passive")
         try:
-            with httpx.Client(timeout=5.0) as client:
-                r = client.get(f"https://internetdb.shodan.io/{ip}")
-                if r.status_code == 200:
-                    data = r.json()
-                    for p in data.get("ports", []):
-                        passive_ports.append({"port": p, "proto": "tcp", "service": "internetdb", "banner": ""})
-                    infra["cpes"] = data.get("cpes", [])
-                    infra["tags"] = data.get("tags", [])
+            r = scoped_request(
+                guard, "internetdb_provider_fetch",
+                f"https://internetdb.shodan.io/{ip}",
+                technique="passive", timeout=5.0,
+            )
+            if r.status_code == 200:
+                data = r.json()
+                for p in data.get("ports", []):
+                    passive_ports.append({"port": p, "proto": "tcp", "service": "internetdb", "banner": ""})
+                infra["cpes"] = data.get("cpes", [])
+                infra["tags"] = data.get("tags", [])
+        except OutOfScopeError:
+            raise
         except Exception:
             pass
 

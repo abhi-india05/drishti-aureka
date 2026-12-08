@@ -56,16 +56,17 @@ services:
       - "127.0.0.1:8000:8000"
     volumes:
       - ./backend:/app
-      - ./data:/data
+      - ./data/cache:/cache
+      - drishti_db:/var/lib/drishti
       - ./lab:/lab
       - ./scope.yaml:/app/scope.yaml
     env_file:
       - .env
     environment:
-      - DRISHTI_DB_URL=sqlite:////data/drishti.db
+      - DRISHTI_DB_URL=sqlite:////var/lib/drishti/drishti.db
       - DRISHTI_SCOPE_FILE=/app/scope.yaml
       - DRISHTI_LAB_DIR=/lab
-      - DRISHTI_CACHE_DIR=/data/cache
+      - DRISHTI_CACHE_DIR=/cache
       - DRISHTI_DNS_SERVER=172.28.0.2
     depends_on:
       - coredns
@@ -83,3 +84,6 @@ networks:
     ipam:
       config:
         - subnet: 172.28.0.0/24
+
+volumes:
+  drishti_db:

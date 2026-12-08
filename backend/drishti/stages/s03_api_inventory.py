@@ -1,8 +1,9 @@
 import re
 from urllib.parse import urlparse
-import httpx
 from drishti.core.confidence import add_evidence
 from drishti.core.models import ApiEndpoint, Asset, Finding
+from drishti.core.scope_guard import OutOfScopeError
+from drishti.core.scoped_http import scoped_request
 from drishti.stages.context import ScanContext
 
 
@@ -85,69 +86,87 @@ def run(ctx: ScanContext) -> int:
         elif ctx.mode == "lab" and a.fqdn.startswith("api."):
             base = f"http://{a.fqdn}:8001"
             ctx.guard.require("api_doc_probe", a.fqdn, technique="active_lab")
-            with httpx.Client(timeout=4.0) as client:
-                # 1. OpenAPI / REST
-                try:
-                    r = client.get(f"{base}/openapi.json")
-                    if r.status_code == 200:
-                        spec = r.json()
-                        paths = list(spec.get("paths", {}).keys())
-                        documented_paths.update(paths)
-                        r_auth = client.get(f"{base}/v2/accounts")
-                        auth = "bearer" if r_auth.status_code == 401 else "none"
-                        rest = _upsert_api(
-                            ctx, a.id, "REST", f"{base}/v2/accounts",
-                            version=spec.get("info", {}).get("version", "1.0"),
-                            docs_url=f"{base}/openapi.json", auth_type=auth, exposure="public",
-                            documented=True, endpoints=paths, risk_score=38.0 if auth != "none" else 76.0, confidence=0.95,
-                        )
-                        add_evidence(ctx.db, ctx.scan_id, "api", rest.id, "openapi_probe", "openapi_parse", {"paths": paths, "auth_status": r_auth.status_code}, 0.95)
-                        count += 1
-                except Exception:
-                    pass
+            # 1. OpenAPI / REST
+            try:
+                r = scoped_request(
+                    ctx.guard, "api_openapi_probe", f"{base}/openapi.json",
+                    technique="active_lab", timeout=4.0,
+                )
+                if r.status_code == 200:
+                    spec = r.json()
+                    paths = list(spec.get("paths", {}).keys())
+                    documented_paths.update(paths)
+                    r_auth = scoped_request(
+                        ctx.guard, "api_auth_probe", f"{base}/v2/accounts",
+                        technique="active_lab", timeout=4.0,
+                    )
+                    auth = "bearer" if r_auth.status_code == 401 else "none"
+                    rest = _upsert_api(
+                        ctx, a.id, "REST", f"{base}/v2/accounts",
+                        version=spec.get("info", {}).get("version", "1.0"),
+                        docs_url=f"{base}/openapi.json", auth_type=auth, exposure="public",
+                        documented=True, endpoints=paths, risk_score=38.0 if auth != "none" else 76.0, confidence=0.95,
+                    )
+                    add_evidence(ctx.db, ctx.scan_id, "api", rest.id, "openapi_probe", "openapi_parse", {"paths": paths, "auth_status": r_auth.status_code}, 0.95)
+                    count += 1
+            except OutOfScopeError:
+                raise
+            except Exception:
+                pass
 
-                # 2. GraphQL Introspection (single read-only POST)
-                try:
-                    rg = client.post(f"{base}/graphql", json={"query": "{ __schema { types { name } } }"})
-                    if rg.status_code == 200 and "__schema" in rg.text:
-                        types = [t["name"] for t in rg.json().get("data", {}).get("__schema", {}).get("types", [])]
-                        gql = _upsert_api(
-                            ctx, a.id, "GraphQL", f"{base}/graphql",
-                            version="graphql", docs_url=f"{base}/graphql", auth_type="none",
-                            exposure="public", documented=True, endpoints=types, risk_score=74.0, confidence=0.95,
+            # 2. GraphQL Introspection (single read-only POST)
+            try:
+                rg = scoped_request(
+                    ctx.guard, "api_graphql_probe", f"{base}/graphql",
+                    technique="active_lab", method="POST",
+                    json_body={"query": "{ __schema { types { name } } }"}, timeout=4.0,
+                )
+                if rg.status_code == 200 and "__schema" in rg.text:
+                    types = [t["name"] for t in rg.json().get("data", {}).get("__schema", {}).get("types", [])]
+                    gql = _upsert_api(
+                        ctx, a.id, "GraphQL", f"{base}/graphql",
+                        version="graphql", docs_url=f"{base}/graphql", auth_type="none",
+                        exposure="public", documented=True, endpoints=types, risk_score=74.0, confidence=0.95,
+                    )
+                    add_evidence(ctx.db, ctx.scan_id, "api", gql.id, "graphql_probe", "introspection", {"types": types}, 0.95)
+                    f_gql = ctx.db.query(Finding).filter(Finding.asset_id == a.id, Finding.kind == "graphql_introspection").first()
+                    if f_gql is None:
+                        f_gql = Finding(
+                            kind="graphql_introspection", asset_id=a.id,
+                            title=f"GraphQL introspection enabled without auth on {a.fqdn}/graphql",
+                            verdict="Applicable", confidence=0.95, severity="Medium",
+                            rationale="Read-only GraphQL __schema introspection query returned full API type definitions.",
+                            remediation_action=f"Disable GraphQL introspection in production on {a.fqdn} and require OAuth2",
+                            first_seen_scan=ctx.scan_id, last_seen_scan=ctx.scan_id, status="active",
                         )
-                        add_evidence(ctx.db, ctx.scan_id, "api", gql.id, "graphql_probe", "introspection", {"types": types}, 0.95)
-                        f_gql = ctx.db.query(Finding).filter(Finding.asset_id == a.id, Finding.kind == "graphql_introspection").first()
-                        if f_gql is None:
-                            f_gql = Finding(
-                                kind="graphql_introspection", asset_id=a.id,
-                                title=f"GraphQL introspection enabled without auth on {a.fqdn}/graphql",
-                                verdict="Applicable", confidence=0.95, severity="Medium",
-                                rationale="Read-only GraphQL __schema introspection query returned full API type definitions.",
-                                remediation_action=f"Disable GraphQL introspection in production on {a.fqdn} and require OAuth2",
-                                first_seen_scan=ctx.scan_id, last_seen_scan=ctx.scan_id, status="active",
-                            )
-                            ctx.db.add(f_gql)
-                            ctx.db.flush()
-                        add_evidence(ctx.db, ctx.scan_id, "finding", f_gql.id, "graphql_probe", "introspection", {"types": types}, 0.95)
-                        count += 1
-                except Exception:
-                    pass
+                        ctx.db.add(f_gql)
+                        ctx.db.flush()
+                    add_evidence(ctx.db, ctx.scan_id, "finding", f_gql.id, "graphql_probe", "introspection", {"types": types}, 0.95)
+                    count += 1
+            except OutOfScopeError:
+                raise
+            except Exception:
+                pass
 
-                # 3. SOAP WSDL
-                try:
-                    rw = client.get(f"{base}/service?wsdl")
-                    if rw.status_code == 200 and "definitions" in rw.text:
-                        ops = re.findall(r'operation\s+name="([^"]+)"', rw.text)
-                        soap = _upsert_api(
-                            ctx, a.id, "SOAP", f"{base}/service",
-                            version="1.1", docs_url=f"{base}/service?wsdl", auth_type="unknown",
-                            exposure="public", documented=True, endpoints=ops, risk_score=58.0, confidence=0.92,
-                        )
-                        add_evidence(ctx.db, ctx.scan_id, "api", soap.id, "wsdl_probe", "xml_parse", {"operations": ops}, 0.92)
-                        count += 1
-                except Exception:
-                    pass
+            # 3. SOAP WSDL
+            try:
+                rw = scoped_request(
+                    ctx.guard, "api_wsdl_probe", f"{base}/service?wsdl",
+                    technique="active_lab", timeout=4.0,
+                )
+                if rw.status_code == 200 and "definitions" in rw.text:
+                    ops = re.findall(r'operation\s+name="([^"]+)"', rw.text)
+                    soap = _upsert_api(
+                        ctx, a.id, "SOAP", f"{base}/service",
+                        version="1.1", docs_url=f"{base}/service?wsdl", auth_type="unknown",
+                        exposure="public", documented=True, endpoints=ops, risk_score=58.0, confidence=0.92,
+                    )
+                    add_evidence(ctx.db, ctx.scan_id, "api", soap.id, "wsdl_probe", "xml_parse", {"wsdl": soap.docs_url, "operations": ops}, 0.92)
+                    count += 1
+            except OutOfScopeError:
+                raise
+            except Exception:
+                pass
 
         # 4. Undocumented APIs discovered via passive JS bundle mining
         for url, source_fqdn in mined_urls:
@@ -156,9 +175,13 @@ def run(ctx: ScanContext) -> int:
                 auth_type = "none"
                 if ctx.mode == "lab":
                     try:
-                        ctx.guard.require_url("api_endpoint_probe", url, technique="active_lab")
-                        r_test = httpx.get(url, timeout=3.0, follow_redirects=False)
+                        r_test = scoped_request(
+                            ctx.guard, "api_endpoint_probe", url,
+                            technique="active_lab", timeout=3.0,
+                        )
                         auth_type = "none" if r_test.status_code == 200 else "required"
+                    except OutOfScopeError:
+                        raise
                     except Exception:
                         pass
                 undoc = _upsert_api(

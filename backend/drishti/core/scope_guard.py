@@ -2,9 +2,11 @@ import hashlib
 import hmac
 import ipaddress
 import json
+import socket
 from urllib.parse import urlsplit
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import SplitResult
 import yaml
 from sqlalchemy import desc
 from sqlalchemy.orm import Session
@@ -84,6 +86,8 @@ class ScopeGuard:
             return False
         try:
             direct_ip = ipaddress.ip_address(raw)
+            if isinstance(direct_ip, ipaddress.IPv6Address) and direct_ip.ipv4_mapped:
+                direct_ip = direct_ip.ipv4_mapped
             return any(direct_ip.version == net.version and direct_ip in net for net in self.cidrs)
         except ValueError:
             pass
@@ -97,6 +101,8 @@ class ScopeGuard:
         clean = host.rstrip(".").lower()
         try:
             ip = ipaddress.ip_address(clean)
+            if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
+                ip = ip.ipv4_mapped
             return any(ip.version == net.version and ip in net for net in self.cidrs)
         except ValueError:
             # Reject malformed IP-looking strings rather than treating them as DNS names.
@@ -104,22 +110,68 @@ class ScopeGuard:
                 return False
             return any(clean == d or clean.endswith(f".{d}") for d in self.domains)
 
-    def require_url(self, action: str, url: str, technique: str = "passive") -> None:
-        """Authorize the URL's host before an HTTP client is allowed to request it.
-
-        HTTP clients must keep automatic redirects disabled and call this method
-        again for every redirect target. This check intentionally does not claim
-        to pin DNS resolution to the eventual socket peer.
-        """
+    def require_url(
+        self, action: str, url: str, technique: str = "passive"
+    ) -> tuple[SplitResult, list[tuple[int, int, int, str, tuple]]]:
+        """Authorize a URL and return only resolved socket addresses in signed scope."""
+        safe_target = "<invalid-url>"
         try:
             parsed = urlsplit(url)
-            if parsed.scheme.lower() not in {"http", "https"} or not parsed.hostname:
-                raise ValueError("only absolute http(s) URLs are permitted")
-            _ = parsed.port  # Forces validation of malformed ports.
+            host = parsed.hostname
+            if host:
+                safe_target = host
+            if (
+                parsed.scheme.lower() not in {"http", "https"}
+                or not host
+                or parsed.username is not None
+                or parsed.password is not None
+                or "%" in host
+            ):
+                raise ValueError("only absolute http(s) URLs without credentials or zone IDs are permitted")
+            port = parsed.port
+            if port is None:
+                port = 443 if parsed.scheme.lower() == "https" else 80
+            elif port == 0:
+                raise ValueError("port must be greater than zero")
+            try:
+                ip = ipaddress.ip_address(host)
+                host = ip.compressed
+            except ValueError:
+                host = host.encode("idna").decode("ascii").lower().rstrip(".")
         except ValueError as exc:
-            self._log(action, url, technique, False, f"invalid URL: {exc}")
-            raise OutOfScopeError(f"Invalid target URL '{url}'.") from exc
-        self.require(action, parsed.hostname, technique)
+            self._log(action, safe_target, technique, False, f"invalid URL: {exc}")
+            raise OutOfScopeError("Invalid target URL.") from exc
+
+        self.require(action, host, technique)
+        try:
+            addresses = socket.getaddrinfo(
+                host, port, socket.AF_UNSPEC, socket.SOCK_STREAM, socket.IPPROTO_TCP
+            )
+        except OSError as exc:
+            self._log(action, host, technique, False, "DNS resolution failed")
+            raise OutOfScopeError(f"Could not resolve scoped target '{host}'.") from exc
+
+        if not addresses:
+            self._log(action, host, technique, False, "DNS returned no addresses")
+            raise OutOfScopeError(f"No addresses returned for scoped target '{host}'.")
+
+        unique_addresses = []
+        seen = set()
+        for address in addresses:
+            family, socktype, protocol, _, sockaddr = address
+            try:
+                ip = ipaddress.ip_address(sockaddr[0])
+            except ValueError as exc:
+                self._log(action, host, technique, False, "DNS returned an invalid address")
+                raise OutOfScopeError(f"Invalid resolved address for scoped target '{host}'.") from exc
+            if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
+                ip = ip.ipv4_mapped
+            self.require(action, ip.compressed, technique)
+            key = (family, socktype, protocol, sockaddr)
+            if key not in seen:
+                seen.add(key)
+                unique_addresses.append(address)
+        return parsed, unique_addresses
 
     def require(self, action: str, target: str, technique: str = "passive") -> None:
         if technique not in self.techniques:
@@ -129,6 +181,10 @@ class ScopeGuard:
             self._log(action, target, technique, False, "target outside authorised domains/CIDRs")
             raise OutOfScopeError(f"Target '{target}' is outside authorised scope.")
         self._log(action, target, technique, True, "ok")
+
+    def reject(self, action: str, target: str, technique: str, reason: str) -> None:
+        self._log(action, target, technique, False, reason)
+        raise OutOfScopeError(f"Connection to '{target}' rejected: {reason}.")
 
 
 def verify_audit_chain(db: Session) -> dict:
