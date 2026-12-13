@@ -1,4 +1,5 @@
 from collections import defaultdict
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from typing import Literal
 import yaml
@@ -9,7 +10,8 @@ from sqlalchemy.orm import Session
 from drishti.bench.evaluate import run_benchmark
 from drishti.core.audit_helper import append_audit_event
 from drishti.core.config import get_settings
-from drishti.core.db import get_db
+from drishti.core.db import get_db, get_session_factory
+from drishti.core.recovery import reconcile_interrupted_scans
 from drishti.core.models import (
     AnalystFeedback, ApiEndpoint, Asset, AttackPath, AttributionModelVersion,
     AuditLog, ChangeEvent, CveRecord, Dependency, EntityObservation, Evidence,
@@ -28,7 +30,44 @@ from drishti.engines.model_registry import (
 )
 from drishti.stages.orchestrator import run_full_scan
 
-app = FastAPI(title="Drishti EASM & Supply Chain Intelligence API", version="1.0.0")
+import os
+
+
+def _should_reconcile_on_startup() -> bool:
+    """Reconcile orphaned scans only for a real (container/CLI) startup.
+
+    Test processes import this module and may also run the real app; mutating the
+    developer's configured database during a host test run would be destructive,
+    so reconciliation is allowed only when *not* running under pytest and not
+    explicitly disabled via ``DRISHTI_RECONCILE_ON_STARTUP=0``.
+    """
+    if os.getenv("DRISHTI_RECONCILE_ON_STARTUP", "1").strip().lower() in {"0", "false", "no"}:
+        return False
+    return "PYTEST_CURRENT_TEST" not in os.environ and "pytest" not in os.environ.get("_", "")
+
+
+@asynccontextmanager
+async def _lifespan(_app: FastAPI):
+    if _should_reconcile_on_startup():
+        try:
+            factory = get_session_factory()
+            with factory() as db:
+                result = reconcile_interrupted_scans(db)
+            if result["reconciled"]:
+                print(
+                    f"[recovery] reconciled {result['reconciled']} interrupted scan(s): "
+                    f"{result['scan_ids']}"
+                )
+        except Exception as exc:  # never block startup on recovery
+            print(f"[recovery] startup reconciliation skipped: {type(exc).__name__}: {exc}")
+    yield
+
+
+app = FastAPI(
+    title="Drishti EASM & Supply Chain Intelligence API",
+    version="1.0.0",
+    lifespan=_lifespan,
+)
 
 # NOTE (P0 known limitation preserved): Local-only prototype API without user auth/CORS lock.
 app.add_middleware(
