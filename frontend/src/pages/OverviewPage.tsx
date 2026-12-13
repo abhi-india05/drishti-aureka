@@ -100,16 +100,61 @@ export function OverviewPage({
               Baseline scan captured. Trigger a rescan (or click <b>Simulate Forgotten UAT</b>) to view live diff events and risk deltas.
             </p>
           ) : (
-            <div className="space-y-2 max-h-48 overflow-y-auto">
-              {data.recent_changes.map((c: any) => (
-                <div key={c.id} className="p-2.5 rounded bg-slate-950 border border-slate-800 flex items-center justify-between text-xs">
-                  <div>
-                    <span className="px-1.5 py-0.5 rounded bg-cyan-500/20 text-cyan-300 font-mono mr-2">{c.event_type}</span>
-                    <span className="text-slate-200">{c.entity_key}</span>
+            <div className="space-y-2 max-h-56 overflow-y-auto">
+              {data.recent_changes.map((c: any) => {
+                const isTechChange = c.entity_type === "technology" && c.event_type === "CHANGED";
+                const d = c.diff || {};
+                const delta = Number(c.risk_delta || 0);
+                const dirColors: Record<string, string> = {
+                  upgrade: "bg-emerald-500/20 text-emerald-300",
+                  distro_patch_upgrade: "bg-emerald-500/20 text-emerald-300",
+                  downgrade: "bg-red-500/20 text-red-300",
+                  distro_patch_downgrade: "bg-red-500/20 text-red-300",
+                  changed: "bg-amber-500/20 text-amber-300"
+                };
+                return (
+                  <div
+                    key={c.id}
+                    onClick={() => {
+                      if (isTechChange && d.tech_id) {
+                        onInspect({
+                          subjectType: "tech",
+                          subjectId: Number(d.tech_id),
+                          title: `Version Change: ${c.entity_key}`,
+                          extra: d
+                        });
+                      }
+                    }}
+                    className={`p-2.5 rounded bg-slate-950 border border-slate-800 space-y-1 text-xs ${isTechChange && d.tech_id ? "cursor-pointer hover:border-cyan-500/50" : ""}`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="px-1.5 py-0.5 rounded bg-cyan-500/20 text-cyan-300 font-mono">{c.event_type}</span>
+                        {isTechChange && d.direction && (
+                          <span className={`px-1.5 py-0.5 rounded font-mono text-[10px] uppercase ${dirColors[d.direction] || "bg-slate-800 text-slate-300"}`}>
+                            {String(d.direction).replace(/_/g, " ")}
+                          </span>
+                        )}
+                        <span className="text-slate-200 font-medium">{c.entity_key}</span>
+                      </div>
+                      <span className={`font-mono shrink-0 ${delta > 0 ? "text-red-400" : delta < 0 ? "text-emerald-400" : "text-slate-400"}`}>
+                        {delta > 0 ? `+${delta}` : delta} risk
+                      </span>
+                    </div>
+                    {isTechChange && (
+                      <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-400 font-mono">
+                        <span>{d.old_version} → {d.new_version}</span>
+                        {Array.isArray(d.cves_added) && d.cves_added.length > 0 && (
+                          <span className="text-red-300">+{d.cves_added.length} CVE ({d.cves_added.join(", ")})</span>
+                        )}
+                        {Array.isArray(d.cves_removed) && d.cves_removed.length > 0 && (
+                          <span className="text-emerald-300">-{d.cves_removed.length} CVE ({d.cves_removed.join(", ")})</span>
+                        )}
+                      </div>
+                    )}
                   </div>
-                  <span className="font-mono text-red-400">+{c.risk_delta} risk</span>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>

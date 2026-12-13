@@ -571,19 +571,103 @@ def get_attribution_models(db: Session = Depends(get_db)):
     return {"active": active, "versions": models, "readiness": readiness}
 
 
+API_SORT_FIELDS = Literal["risk_score", "auth_type", "env", "api_type", "documented", "confidence"]
+SORT_DIRECTIONS = Literal["asc", "desc"]
+
+
 @app.get("/apis")
-def list_apis(scan_id: int | None = Query(default=None), db: Session = Depends(get_db)):
-    apis = sorted(_active_at_scan(db.query(ApiEndpoint), ApiEndpoint, scan_id), key=lambda a: a.risk_score, reverse=True)
+def list_apis(
+    scan_id: int | None = Query(default=None),
+    sort_by: API_SORT_FIELDS = Query(default="risk_score"),
+    sort_dir: SORT_DIRECTIONS = Query(default="desc"),
+    env: str | None = Query(default=None),
+    auth_type: str | None = Query(default=None),
+    api_type: str | None = Query(default=None),
+    documented: bool | None = Query(default=None),
+    db: Session = Depends(get_db),
+):
+    apis = _active_at_scan(db.query(ApiEndpoint), ApiEndpoint, scan_id)
     asset_map = {a.id: a for a in _active_at_scan(db.query(Asset), Asset, scan_id)}
-    return [
+
+    rows = [
         {
-            "id": x.id, "asset": asset_map[x.asset_id].fqdn if x.asset_id in asset_map else "",
+            "id": x.id,
+            "asset": asset_map[x.asset_id].fqdn if x.asset_id in asset_map else "",
             "env": asset_map[x.asset_id].env if x.asset_id in asset_map else "Unknown",
-            "api_type": x.api_type, "base_url": x.base_url, "version": x.version,
-            "docs_url": x.docs_url, "auth_type": x.auth_type, "documented": x.documented,
-            "endpoints": x.endpoints, "risk_score": x.risk_score, "confidence": x.confidence,
+            "api_type": x.api_type,
+            "base_url": x.base_url,
+            "version": x.version,
+            "docs_url": x.docs_url,
+            "auth_type": x.auth_type,
+            "exposure": x.exposure,
+            "documented": bool(x.documented),
+            "endpoints": x.endpoints,
+            "risk_score": float(x.risk_score or 0.0),
+            "confidence": float(x.confidence or 0.0),
         }
         for x in apis
+    ]
+
+    if env:
+        env_norm = env.strip().lower()
+        rows = [r for r in rows if str(r["env"]).lower() == env_norm]
+    if auth_type:
+        auth_norm = auth_type.strip().lower()
+        rows = [r for r in rows if str(r["auth_type"]).lower() == auth_norm]
+    if api_type:
+        type_norm = api_type.strip().lower()
+        rows = [r for r in rows if str(r["api_type"]).lower() == type_norm]
+    if documented is not None:
+        rows = [r for r in rows if r["documented"] is documented]
+
+    # Deterministic two-pass stable sort: secondary tie-breaker (-risk_score, id), then primary sort_by
+    rows.sort(key=lambda r: (-r["risk_score"], r["id"]))
+    key_extractors = {
+        "risk_score": lambda r: r["risk_score"],
+        "auth_type": lambda r: str(r["auth_type"]).lower(),
+        "env": lambda r: str(r["env"]).lower(),
+        "api_type": lambda r: str(r["api_type"]).lower(),
+        "documented": lambda r: 1 if r["documented"] else 0,
+        "confidence": lambda r: r["confidence"],
+    }
+    rows.sort(key=key_extractors[sort_by], reverse=(sort_dir == "desc"))
+    return rows
+
+
+@app.get("/changes")
+def list_changes(
+    scan_id: int | None = Query(default=None),
+    entity_type: str | None = Query(default=None),
+    db: Session = Depends(get_db),
+):
+    target_scan = None
+    if scan_id is not None:
+        target_scan = db.get(Scan, scan_id)
+        if target_scan is None:
+            raise HTTPException(status_code=404, detail=f"Scan #{scan_id} not found")
+    else:
+        target_scan = db.query(Scan).filter(Scan.status == "completed").order_by(Scan.id.desc()).first()
+        if target_scan is None:
+            return []
+
+    q = db.query(ChangeEvent).filter(ChangeEvent.scan_id == target_scan.id)
+    if entity_type:
+        q = q.filter(ChangeEvent.entity_type == entity_type.strip().lower())
+    rows = q.order_by(ChangeEvent.id.desc()).all()
+    fallback_ts = target_scan.finished_at.isoformat() if target_scan.finished_at else target_scan.started_at.isoformat()
+    return [
+        {
+            "id": c.id,
+            "scan_id": c.scan_id,
+            "entity_type": c.entity_type,
+            "entity_key": c.entity_key,
+            "event_type": c.event_type,
+            "diff": c.diff or {},
+            "risk_delta": c.risk_delta,
+            "significance": c.significance,
+            "observed_at": (c.diff or {}).get("observed_at") or fallback_ts,
+        }
+        for c in rows
     ]
 
 
@@ -603,6 +687,11 @@ def list_vulnerabilities(scan_id: int | None = Query(default=None), db: Session 
             "kev": cve_map[f.cve_id].kev if f.cve_id in cve_map else False,
             "severity": f.severity, "risk_score": f.risk_score, "confidence": f.confidence,
             "rationale": f.rationale, "signals": f.signals, "risk_breakdown": f.risk_breakdown,
+            "osv_id": (f.signals or {}).get("osv_id"),
+            "osv_aliases": (f.signals or {}).get("osv_aliases", []),
+            "affected_ranges": (f.signals or {}).get("affected_ranges", []),
+            "source_url": (f.signals or {}).get("source_url") or (tech_map[f.tech_id].source_url if f.tech_id in tech_map else None),
+            "fingerprint_method": (f.signals or {}).get("fingerprint_method") or (tech_map[f.tech_id].fingerprint_method if f.tech_id in tech_map else None),
             "compliance_tags": f.compliance_tags, "remediation_action": f.remediation_action,
         }
         for f in findings

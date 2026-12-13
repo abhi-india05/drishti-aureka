@@ -80,8 +80,35 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ reviewer: payload.reviewer || "analyst", ...(payload.min_feedback_samples ? { min_feedback_samples: payload.min_feedback_samples } : {}) })
     }),
-  getApis: (scanId?: number) =>
-    req<any[]>(scanId ? `/apis?scan_id=${scanId}` : "/apis"),
+  getApis: (
+    scanId?: number,
+    opts?: {
+      sort_by?: "risk_score" | "auth_type" | "env" | "api_type" | "documented" | "confidence";
+      sort_dir?: "asc" | "desc";
+      env?: string;
+      auth_type?: string;
+      api_type?: string;
+      documented?: boolean;
+    }
+  ) => {
+    const qs = new URLSearchParams();
+    if (scanId !== undefined) qs.set("scan_id", String(scanId));
+    if (opts?.sort_by) qs.set("sort_by", opts.sort_by);
+    if (opts?.sort_dir) qs.set("sort_dir", opts.sort_dir);
+    if (opts?.env) qs.set("env", opts.env);
+    if (opts?.auth_type) qs.set("auth_type", opts.auth_type);
+    if (opts?.api_type) qs.set("api_type", opts.api_type);
+    if (opts?.documented !== undefined) qs.set("documented", String(opts.documented));
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return req<any[]>(`/apis${suffix}`);
+  },
+  getChanges: (scanId?: number, entityType?: string) => {
+    const qs = new URLSearchParams();
+    if (scanId !== undefined) qs.set("scan_id", String(scanId));
+    if (entityType) qs.set("entity_type", entityType);
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return req<any[]>(`/changes${suffix}`);
+  },
   getVulnerabilities: (scanId?: number) =>
     req<any[]>(scanId ? `/vulnerabilities?scan_id=${scanId}` : "/vulnerabilities"),
   getThirdParties: () => req<any[]>("/third-parties"),

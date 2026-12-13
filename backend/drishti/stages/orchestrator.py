@@ -19,6 +19,32 @@ from drishti.stages import (
 from drishti.stages.context import ScanContext
 
 
+def _persist_scan_observations(db: Session, scan_id: int) -> None:
+    """Persists immutable per-scan presence and state snapshots idempotently."""
+    for entity_type, model in (
+        ("asset", Asset), ("technology", Technology), ("api", ApiEndpoint),
+        ("finding", Finding), ("dependency", Dependency),
+    ):
+        for entity in db.query(model).filter(model.status == "active").all():
+            exists = (
+                db.query(EntityObservation)
+                .filter_by(scan_id=scan_id, entity_type=entity_type, entity_id=entity.id)
+                .first()
+            )
+            if exists is not None:
+                continue
+            snapshot = {
+                column.name: getattr(entity, column.name)
+                for column in model.__table__.columns
+                if column.name not in {"id"}
+            }
+            db.add(EntityObservation(
+                scan_id=scan_id, entity_type=entity_type, entity_id=entity.id,
+                snapshot=snapshot,
+            ))
+    db.commit()
+
+
 def run_full_scan(
     db: Session,
     mode: str = "lab",
@@ -53,24 +79,11 @@ def run_full_scan(
         s04_tech_cve.run(ctx)
         ctx.stats["dependencies_discovered"] = s05_third_party.run(ctx)
         s06_risk_paths.run(ctx)
-        s08_diff.run(ctx)
 
-        # Persist per-scan presence and state. first_seen/last_seen remain summaries;
-        # they are not sufficient to reconstruct disappearance followed by reappearance.
-        for entity_type, model in (
-            ("asset", Asset), ("technology", Technology), ("api", ApiEndpoint),
-            ("finding", Finding), ("dependency", Dependency),
-        ):
-            for entity in db.query(model).filter(model.status == "active").all():
-                snapshot = {
-                    column.name: getattr(entity, column.name)
-                    for column in model.__table__.columns
-                    if column.name not in {"id"}
-                }
-                db.add(EntityObservation(
-                    scan_id=scan.id, entity_type=entity_type, entity_id=entity.id,
-                    snapshot=snapshot,
-                ))
+        # Persist immutable per-scan observations BEFORE diffing so s08_diff compares
+        # immutable EntityObservation records across consecutive completed scans.
+        _persist_scan_observations(db, scan.id)
+        s08_diff.run(ctx)
 
         ctx.stats["duration_sec"] = round(time.perf_counter() - t0, 2)
         scan.status = "completed"

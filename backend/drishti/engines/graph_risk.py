@@ -271,22 +271,26 @@ def generate_attack_paths(
                 ),
             })
 
-    # AP-4: Vulnerable OSS JS Library on Customer Journey
+    # AP-4: Vulnerable OSS JS Library on Customer Journey (CVE or OSV js_vuln)
     for f in findings:
-        if f.kind == "cve" and f.verdict == "Applicable" and f.cve_id in ("CVE-2020-11022", "CVE-2020-11023"):
+        is_js_cve = f.kind == "cve" and f.verdict == "Applicable" and f.cve_id in ("CVE-2020-11022", "CVE-2020-11023")
+        is_osv_js = f.kind == "js_vuln" and f.verdict in ("Applicable", "Likely")
+        if is_js_cve or is_osv_js:
             a = asset_map.get(f.asset_id)
             if a and a.criticality >= 4:
                 j = (a.journeys or ["Retail NetBanking"])[0]
+                advisory_id = f.cve_id or (f.signals or {}).get("osv_id") or "OSV-JS"
                 paths.append({
                     "pattern": "AP-4",
-                    "title": f"Vulnerable OSS Library ({f.cve_id}) on {a.fqdn} -> {j}",
+                    "title": f"Vulnerable OSS Library ({advisory_id}) on {a.fqdn} -> {j}",
                     "nodes": [f"asset:{a.id}", f"finding:{f.id}", f"journey:{j}"],
-                    "likelihood": 0.72,
+                    "likelihood": 0.72 if f.verdict == "Applicable" else 0.50,
                     "impact": 0.85,
-                    "score": 61.2,
+                    "score": 61.2 if f.verdict == "Applicable" else 42.5,
                     "default_narrative": (
-                        f"1. Customer-facing {a.fqdn} bundles vulnerable jQuery 3.4.1 ({f.cve_id}). "
-                        f"2. DOM XSS in {j} enables session hijacking. Fix: Upgrade jQuery to >=3.7.1."
+                        f"1. Customer-facing {a.fqdn} loads vulnerable JavaScript library ({advisory_id}). "
+                        f"2. Client-side exploitation in {j} threatens customer sessions and data integrity. "
+                        f"Fix: {f.remediation_action or 'Upgrade library to a patched release.'}"
                     ),
                 })
                 break

@@ -9,21 +9,25 @@ export function VulnerabilitiesPage({
   vulns: any[];
   onInspect: (t: EvidenceTarget) => void;
 }) {
-  const [filter, setFilter] = useState<"all" | "actionable" | "suppressed">("all");
+  const [filter, setFilter] = useState<"all" | "actionable" | "suppressed" | "js_osv">("all");
+
+  const isJsOsv = (v: any) => v.kind === "js_vuln" || Boolean(v.osv_id);
 
   const filtered = vulns.filter((v) => {
     if (filter === "actionable") return v.verdict === "Applicable" || v.verdict === "Likely";
     if (filter === "suppressed") return v.verdict === "Not applicable" || v.verdict === "Unlikely";
+    if (filter === "js_osv") return isJsOsv(v);
     return true;
   });
 
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           {[
             ["all", `All Findings (${vulns.length})`],
             ["actionable", `Actionable (${vulns.filter((v) => v.verdict === "Applicable" || v.verdict === "Likely").length})`],
+            ["js_osv", `JS / OSV Libraries (${vulns.filter(isJsOsv).length})`],
             ["suppressed", `Suppressed / Backported (${vulns.filter((v) => v.verdict === "Not applicable" || v.verdict === "Unlikely").length})`]
           ].map(([k, lbl]) => (
             <button
@@ -35,46 +39,94 @@ export function VulnerabilitiesPage({
             </button>
           ))}
         </div>
-        <p className="text-xs text-slate-400">Click any row to inspect raw signals, backport advisories & risk breakdown.</p>
+        <p className="text-xs text-slate-400">Click any row to inspect raw signals, OSV ranges, backport advisories & risk breakdown.</p>
       </div>
 
       <div className="rounded-xl bg-slate-900 border border-slate-800 overflow-x-auto">
-        <table className="w-full text-left text-xs">
-          <thead className="text-slate-400 border-b border-slate-800">
-            <tr>
-              <th className="p-3">CVE / Finding</th>
-              <th>Asset & Tech</th>
-              <th>CVSS / EPSS / KEV</th>
-              <th>Verdict</th>
-              <th>Risk</th>
-              <th>Conf</th>
-              <th>Analyst Rationale</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-slate-800/60">
-            {filtered.map((v) => (
-              <tr
-                key={v.id}
-                onClick={() => onInspect({ subjectType: "finding", subjectId: v.id, title: v.title, extra: { verdict: v.verdict, signals: v.signals, risk_breakdown: v.risk_breakdown } })}
-                className="hover:bg-slate-800/50 cursor-pointer"
-              >
-                <td className="p-3 font-mono font-semibold text-slate-100">{v.cve_id || v.kind}</td>
-                <td>
-                  <div className="font-mono text-cyan-300">{v.asset}</div>
-                  <div className="text-[11px] text-slate-400">{v.technology}</div>
-                </td>
-                <td className="font-mono">
-                  {v.cvss ? `${v.cvss} / ${(v.epss * 100).toFixed(0)}%` : "-"}
-                  {v.kev && <span className="ml-1.5 px-1.5 py-0.5 rounded bg-red-600 text-white text-[10px] font-bold">KEV</span>}
-                </td>
-                <td><VerdictBadge verdict={v.verdict} /></td>
-                <td><SeverityBadge severity={v.severity} score={v.risk_score} /></td>
-                <td><ConfidenceBadge value={v.confidence} /></td>
-                <td className="max-w-xs text-slate-300 pr-3">{v.rationale}</td>
+        {filtered.length === 0 ? (
+          <div data-testid="empty-vulns-state" className="p-6 text-center text-xs text-slate-400">
+            No vulnerability findings match the selected filter.
+          </div>
+        ) : (
+          <table className="w-full text-left text-xs">
+            <thead className="text-slate-400 border-b border-slate-800">
+              <tr>
+                <th className="p-3">CVE / OSV Advisory</th>
+                <th>Asset & Tech / Provenance</th>
+                <th>CVSS / EPSS / KEV</th>
+                <th>Verdict</th>
+                <th>Risk</th>
+                <th>Conf</th>
+                <th>Analyst Rationale</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody className="divide-y divide-slate-800/60">
+              {filtered.map((v) => (
+                <tr
+                  key={v.id}
+                  onClick={() =>
+                    onInspect({
+                      subjectType: "finding",
+                      subjectId: v.id,
+                      title: v.title,
+                      extra: {
+                        verdict: v.verdict,
+                        osv_id: v.osv_id,
+                        osv_aliases: v.osv_aliases,
+                        affected_ranges: v.affected_ranges,
+                        fingerprint_method: v.fingerprint_method,
+                        source_url: v.source_url,
+                        signals: v.signals,
+                        risk_breakdown: v.risk_breakdown
+                      }
+                    })
+                  }
+                  className="hover:bg-slate-800/50 cursor-pointer"
+                >
+                  <td className="p-3 font-mono font-semibold text-slate-100">
+                    <div>{v.cve_id || v.osv_id || v.kind}</div>
+                    {v.osv_id && v.cve_id && (
+                      <span className="inline-block mt-1 px-1.5 py-0.5 rounded bg-purple-500/20 text-purple-300 text-[10px]">
+                        OSV: {v.osv_id}
+                      </span>
+                    )}
+                    {v.osv_id && !v.cve_id && Array.isArray(v.osv_aliases) && v.osv_aliases.length > 0 && (
+                      <span className="inline-block mt-1 px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 text-[10px]">
+                        {v.osv_aliases[0]}
+                      </span>
+                    )}
+                  </td>
+                  <td>
+                    <div className="font-mono text-cyan-300">{v.asset}</div>
+                    <div className="text-[11px] text-slate-400">{v.technology}</div>
+                    {(v.fingerprint_method || v.source_url) && (
+                      <div className="mt-1 space-y-0.5 text-[10px] font-mono text-slate-400">
+                        {v.fingerprint_method && (
+                          <span className="inline-block px-1.5 py-0.5 rounded bg-teal-500/15 text-teal-300 border border-teal-500/30">
+                            {v.fingerprint_method}
+                          </span>
+                        )}
+                        {v.source_url && (
+                          <div className="truncate max-w-[220px] text-slate-500" title={v.source_url}>
+                            {v.source_url}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </td>
+                  <td className="font-mono">
+                    {v.cvss ? `${v.cvss} / ${(v.epss * 100).toFixed(0)}%` : "-"}
+                    {v.kev && <span className="ml-1.5 px-1.5 py-0.5 rounded bg-red-600 text-white text-[10px] font-bold">KEV</span>}
+                  </td>
+                  <td><VerdictBadge verdict={v.verdict} /></td>
+                  <td><SeverityBadge severity={v.severity} score={v.risk_score} /></td>
+                  <td><ConfidenceBadge value={v.confidence} /></td>
+                  <td className="max-w-xs text-slate-300 pr-3">{v.rationale}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
       </div>
     </div>
   );

@@ -1,0 +1,107 @@
+# Deterministic static JavaScript library fingerprint catalog (FR-4.7).
+# Supports three safe static methods: url_pattern, banner_regex (first 16 KB only), and sha256_hash.
+# Never executes JavaScript.
+libraries:
+  - product: jquery
+    vendor: jquery
+    npm_package: jquery
+    cpe_vendor: jquery
+    cpe_product: jquery
+    url_version_patterns:
+      - '(?:^|[/\\])jquery(?:[-.]slim)?[-.@]v?([0-9]+\.[0-9]+\.[0-9]+)(?:[.-]min)?\.js(?:$|[?#])'
+      - '(?:^|/)jquery@([0-9]+\.[0-9]+\.[0-9]+)(?:/|$)'
+    url_presence_patterns:
+      - '(?:^|[/\\])jquery(?:\.slim)?(?:\.min)?\.js(?:$|[?#])'
+    banner_patterns:
+      - 'jQuery\s+(?:JavaScript\s+Library\s+)?v([0-9]+\.[0-9]+\.[0-9]+)'
+      - 'jquery\s*:\s*["\x27]([0-9]+\.[0-9]+\.[0-9]+)["\x27]'
+    sha256_hashes:
+      "1c09745299d557ed2ab111782be7fd491ca5a372c3e71c019e399d6b94d49e77": "3.4.1"
+
+  - product: lodash
+    vendor: lodash
+    npm_package: lodash
+    cpe_vendor: lodash
+    cpe_product: lodash
+    url_version_patterns:
+      - '(?:^|[/\\])lodash(?:[-.]core)?[-.@]v?([0-9]+\.[0-9]+\.[0-9]+)(?:[.-]min)?\.js(?:$|[?#])'
+      - '(?:^|/)lodash@([0-9]+\.[0-9]+\.[0-9]+)(?:/|$)'
+    url_presence_patterns:
+      - '(?:^|[/\\])lodash(?:\.core)?(?:\.min)?\.js(?:$|[?#])'
+    banner_patterns:
+      - 'Lodash\s+(?:v)?([0-9]+\.[0-9]+\.[0-9]+)'
+      - 'VERSION\s*[:=]\s*["\x27]([0-9]+\.[0-9]+\.[0-9]+)["\x27]'
+    sha256_hashes:
+      "175ec27b707d45f52d17c878c6503781ff19d86a7532a7f8d6ba244f72b58bb7": "4.17.15"
+
+  - product: bootstrap
+    vendor: twbs
+    npm_package: bootstrap
+    cpe_vendor: getbootstrap
+    cpe_product: bootstrap
+    url_version_patterns:
+      - '(?:^|[/\\])bootstrap(?:[-.]bundle)?[-.@]v?([0-9]+\.[0-9]+\.[0-9]+)(?:[.-]min)?\.js(?:$|[?#])'
+      - '(?:^|/)bootstrap@([0-9]+\.[0-9]+\.[0-9]+)(?:/|$)'
+    url_presence_patterns:
+      - '(?:^|[/\\])bootstrap(?:\.bundle)?(?:\.min)?\.js(?:$|[?#])'
+    banner_patterns:
+      - 'Bootstrap\s+v([0-9]+\.[0-9]+\.[0-9]+)'
+    sha256_hashes:
+      "ae141241d415707b674476ba7b162ba13ed73ffaf43870f2618415cc73a68990": "5.3.3"
+
+  - product: angular
+    vendor: angularjs
+    npm_package: angular
+    cpe_vendor: angularjs
+    cpe_product: angular.js
+    url_version_patterns:
+      - '(?:^|[/\\])angular[-.@]v?([0-9]+\.[0-9]+\.[0-9]+)(?:[.-]min)?\.js(?:$|[?#])'
+      - '(?:^|/)angular@([0-9]+\.[0-9]+\.[0-9]+)(?:/|$)'
+    url_presence_patterns:
+      - '(?:^|[/\\])angular(?:\.min)?\.js(?:$|[?#])'
+    banner_patterns:
+      - 'AngularJS\s+v([0-9]+\.[0-9]+\.[0-9]+)'
+    sha256_hashes: {}
+
+  - product: moment
+    vendor: momentjs
+    npm_package: moment
+    cpe_vendor: momentjs
+    cpe_product: moment
+    url_version_patterns:
+      - '(?:^|[/\\])moment(?:[-.]with[-.]locales)?[-.@]v?([0-9]+\.[0-9]+\.[0-9]+)(?:[.-]min)?\.js(?:$|[?#])'
+      - '(?:^|/)moment@([0-9]+\.[0-9]+\.[0-9]+)(?:/|$)'
+    url_presence_patterns:
+      - '(?:^|[/\\])moment(?:\.min)?\.js(?:$|[?#])'
+    banner_patterns:
+      - 'moment\.js[\s\S]{0,80}?version\s*[:=]\s*["\x27]([0-9]+\.[0-9]+\.[0-9]+)["\x27]'
+      - 'Moment\.js\s+v?([0-9]+\.[0-9]+\.[0-9]+)'
+    sha256_hashes: {}
+
+  - product: dompurify
+    vendor: cure53
+    npm_package: dompurify
+    cpe_vendor: cure53
+    cpe_product: dompurify
+    url_version_patterns:
+      - '(?:^|[/\\])(?:dompurify|purify)[-.@]v?([0-9]+\.[0-9]+\.[0-9]+)(?:[.-]min)?\.js(?:$|[?#])'
+      - '(?:^|/)dompurify@([0-9]+\.[0-9]+\.[0-9]+)(?:/|$)'
+    url_presence_patterns:
+      - '(?:^|[/\\])(?:dompurify|purify)(?:\.min)?\.js(?:$|[?#])'
+    banner_patterns:
+      - 'DOMPurify\s+v?([0-9]+\.[0-9]+\.[0-9]+)'
+    sha256_hashes: {}
+
+  - product: handlebars
+    vendor: handlebarsjs
+    npm_package: handlebars
+    cpe_vendor: handlebarsjs
+    cpe_product: handlebars
+    url_version_patterns:
+      - '(?:^|[/\\])handlebars(?:[-.]runtime)?[-.@]v?([0-9]+\.[0-9]+\.[0-9]+)(?:[.-]min)?\.js(?:$|[?#])'
+      - '(?:^|/)handlebars@([0-9]+\.[0-9]+\.[0-9]+)(?:/|$)'
+    url_presence_patterns:
+      - '(?:^|[/\\])handlebars(?:\.runtime)?(?:\.min)?\.js(?:$|[?#])'
+    banner_patterns:
+      - 'handlebars\s+v([0-9]+\.[0-9]+\.[0-9]+)'
+    sha256_hashes: {}

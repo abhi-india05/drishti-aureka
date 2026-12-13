@@ -1,0 +1,419 @@
+[
+  {
+    "id": "GHSA-gxr4-xjj5-5px2",
+    "aliases": [
+      "CVE-2020-11022"
+    ],
+    "summary": "jQuery Cross-site Scripting vulnerability in htmlPrefilter (< 3.5.0)",
+    "database_specific": {
+      "severity": "Medium",
+      "cvss": 6.1
+    },
+    "affected": [
+      {
+        "package": {
+          "ecosystem": "npm",
+          "name": "jquery"
+        },
+        "ranges": [
+          {
+            "type": "SEMVER",
+            "events": [
+              {
+                "introduced": "1.2.0"
+              },
+              {
+                "fixed": "3.5.0"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "GHSA-jpcq-cgw6-v4j6",
+    "aliases": [
+      "CVE-2020-11023"
+    ],
+    "summary": "jQuery Cross-site Scripting vulnerability when parsing <option> HTML (< 3.5.0)",
+    "database_specific": {
+      "severity": "Medium",
+      "cvss": 6.1
+    },
+    "affected": [
+      {
+        "package": {
+          "ecosystem": "npm",
+          "name": "jquery"
+        },
+        "ranges": [
+          {
+            "type": "SEMVER",
+            "events": [
+              {
+                "introduced": "1.0.3"
+              },
+              {
+                "fixed": "3.5.0"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "GHSA-jf85-cpcp-j695",
+    "aliases": [
+      "CVE-2019-10744"
+    ],
+    "summary": "Lodash prototype pollution in defaultsDeep (< 4.17.12)",
+    "database_specific": {
+      "severity": "Critical",
+      "cvss": 9.1
+    },
+    "affected": [
+      {
+        "package": {
+          "ecosystem": "npm",
+          "name": "lodash"
+        },
+        "ranges": [
+          {
+            "type": "SEMVER",
+            "events": [
+              {
+                "introduced": "0"
+              },
+              {
+                "fixed": "4.17.12"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "GHSA-p6mc-m468-83gw",
+    "aliases": [
+      "CVE-2020-8203"
+    ],
+    "summary": "Lodash prototype pollution in zipObjectDeep (< 4.17.19)",
+    "database_specific": {
+      "severity": "High",
+      "cvss": 7.4
+    },
+    "affected": [
+      {
+        "package": {
+          "ecosystem": "npm",
+          "name": "lodash"
+        },
+        "ranges": [
+          {
+            "type": "SEMVER",
+            "events": [
+              {
+                "introduced": "0"
+              },
+              {
+                "fixed": "4.17.19"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "GHSA-35jh-r3h4-6jhm",
+    "aliases": [
+      "CVE-2021-23337"
+    ],
+    "summary": "Lodash template command injection vulnerability (< 4.17.21)",
+    "database_specific": {
+      "severity": "High",
+      "cvss": 7.2
+    },
+    "affected": [
+      {
+        "package": {
+          "ecosystem": "npm",
+          "name": "lodash"
+        },
+        "ranges": [
+          {
+            "type": "SEMVER",
+            "events": [
+              {
+                "introduced": "0"
+              },
+              {
+                "fixed": "4.17.21"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "GHSA-9v3m-8fp8-mj99",
+    "aliases": [
+      "CVE-2019-8331"
+    ],
+    "summary": "Bootstrap XSS in tooltip and popover data-template attribute",
+    "database_specific": {
+      "severity": "Medium",
+      "cvss": 6.1
+    },
+    "affected": [
+      {
+        "package": {
+          "ecosystem": "npm",
+          "name": "bootstrap"
+        },
+        "ranges": [
+          {
+            "type": "SEMVER",
+            "events": [
+              {
+                "introduced": "3.0.0"
+              },
+              {
+                "fixed": "3.4.1"
+              }
+            ]
+          },
+          {
+            "type": "SEMVER",
+            "events": [
+              {
+                "introduced": "4.0.0"
+              },
+              {
+                "fixed": "4.3.1"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "GHSA-vc8w-jr9v-vj7f",
+    "aliases": [
+      "CVE-2024-6484"
+    ],
+    "summary": "Bootstrap XSS vulnerability in carousel component",
+    "database_specific": {
+      "severity": "Medium",
+      "cvss": 6.4
+    },
+    "affected": [
+      {
+        "package": {
+          "ecosystem": "npm",
+          "name": "bootstrap"
+        },
+        "ranges": [
+          {
+            "type": "SEMVER",
+            "events": [
+              {
+                "introduced": "4.0.0"
+              },
+              {
+                "fixed": "4.6.2"
+              }
+            ]
+          },
+          {
+            "type": "SEMVER",
+            "events": [
+              {
+                "introduced": "5.0.0"
+              },
+              {
+                "fixed": "5.3.3"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "GHSA-5cp4-xmrw-59wf",
+    "aliases": [
+      "CVE-2022-25869"
+    ],
+    "summary": "AngularJS Regular Expression Denial of Service in textarea interpolation (< 1.8.3)",
+    "database_specific": {
+      "severity": "Medium",
+      "cvss": 5.3
+    },
+    "affected": [
+      {
+        "package": {
+          "ecosystem": "npm",
+          "name": "angular"
+        },
+        "ranges": [
+          {
+            "type": "SEMVER",
+            "events": [
+              {
+                "introduced": "0"
+              },
+              {
+                "fixed": "1.8.3"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "GHSA-8hfj-j24r-96c4",
+    "aliases": [
+      "CVE-2022-24785"
+    ],
+    "summary": "Moment.js path traversal when user-provided locale string is passed (< 2.29.2)",
+    "database_specific": {
+      "severity": "High",
+      "cvss": 7.5
+    },
+    "affected": [
+      {
+        "package": {
+          "ecosystem": "npm",
+          "name": "moment"
+        },
+        "ranges": [
+          {
+            "type": "SEMVER",
+            "events": [
+              {
+                "introduced": "1.0.1"
+              },
+              {
+                "fixed": "2.29.2"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "GHSA-wc69-rhjr-hc9g",
+    "aliases": [
+      "CVE-2022-31129"
+    ],
+    "summary": "Moment.js inefficient regular expression complexity in RFC2822 parsing (< 2.29.4)",
+    "database_specific": {
+      "severity": "High",
+      "cvss": 7.5
+    },
+    "affected": [
+      {
+        "package": {
+          "ecosystem": "npm",
+          "name": "moment"
+        },
+        "ranges": [
+          {
+            "type": "SEMVER",
+            "events": [
+              {
+                "introduced": "1.0.0"
+              },
+              {
+                "fixed": "2.29.4"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "GHSA-gx9c-v742-5m7c",
+    "aliases": [
+      "CVE-2024-45801"
+    ],
+    "summary": "DOMPurify nesting-based mXSS / prototype pollution bypass",
+    "database_specific": {
+      "severity": "High",
+      "cvss": 7.3
+    },
+    "affected": [
+      {
+        "package": {
+          "ecosystem": "npm",
+          "name": "dompurify"
+        },
+        "ranges": [
+          {
+            "type": "SEMVER",
+            "events": [
+              {
+                "introduced": "0"
+              },
+              {
+                "fixed": "2.5.4"
+              }
+            ]
+          },
+          {
+            "type": "SEMVER",
+            "events": [
+              {
+                "introduced": "3.0.0"
+              },
+              {
+                "fixed": "3.1.3"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "GHSA-f2jv-r9rf-7988",
+    "aliases": [
+      "CVE-2021-23369"
+    ],
+    "summary": "Handlebars remote code execution when compiling untrusted templates (< 4.7.7)",
+    "database_specific": {
+      "severity": "Critical",
+      "cvss": 9.8
+    },
+    "affected": [
+      {
+        "package": {
+          "ecosystem": "npm",
+          "name": "handlebars"
+        },
+        "ranges": [
+          {
+            "type": "SEMVER",
+            "events": [
+              {
+                "introduced": "0"
+              },
+              {
+                "fixed": "4.7.7"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+]

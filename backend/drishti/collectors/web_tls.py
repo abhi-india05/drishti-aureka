@@ -2,12 +2,15 @@ import hashlib
 import re
 import ssl
 from datetime import datetime, timezone
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse, urlsplit
 from bs4 import BeautifulSoup
 from cryptography import x509
 from cryptography.x509.oid import NameOID
 from drishti.core.scope_guard import OutOfScopeError, ScopeGuard
 from drishti.core.scoped_http import open_pinned_socket, scoped_request
+
+MAX_JS_SCRIPT_BYTES = 262_144  # 256 KB hard cap for static script inspection
+MAX_JS_BANNER_CHARS = 16_384
 
 
 def _attr(name: x509.Name, oid) -> str:
@@ -16,14 +19,15 @@ def _attr(name: x509.Name, oid) -> str:
 
 
 def inspect_tls_cert(fqdn: str, guard: ScopeGuard, port: int = 443) -> dict:
-    """Performs a passive TLS handshake and parses the X.509 DER certificate (works on self-signed lab certs too)."""
+    """Performs a passive TLS handshake over a pinned, peer-verified socket."""
     _, addresses = guard.require_url(
         "tls_handshake", f"https://{fqdn}:{port}/", technique="passive"
     )
-    # Certificate inventory intentionally inspects the *presented* certificate,
-    # including self-signed/expired lab certificates, so chain/hostname
-    # verification is disabled here. This collector only reads certificate
-    # metadata; all scope, DNS-pinning and peer-IP checks still apply below.
+    if not addresses:
+        return {"present": False}
+
+    # Passive certificate inspection collects untrusted/self-signed peer certs
+    # without sending HTTP requests; peer IP is verified before the handshake.
     ctx = ssl.create_default_context()
     ctx.check_hostname = False
     ctx.verify_mode = ssl.CERT_NONE
@@ -67,6 +71,62 @@ def inspect_tls_cert(fqdn: str, guard: ScopeGuard, port: int = 443) -> dict:
         return {"present": False}
 
 
+def fetch_in_scope_script_metadata(
+    script_src: str,
+    page_url: str,
+    guard: ScopeGuard,
+    technique: str = "passive",
+) -> dict:
+    """Inspects static JavaScript bytes ONLY when the script host is explicitly inside signed scope.
+
+    Out-of-scope hosts (e.g., third-party CDNs) trigger ZERO DNS or HTTP requests and fall back
+    to passive URL-only fingerprinting. Never executes JavaScript.
+    """
+    resolved = urljoin(page_url, script_src.strip())
+    parsed = urlsplit(resolved)
+    scheme = parsed.scheme.lower()
+    host = parsed.hostname or ""
+
+    base = {
+        "src": script_src,
+        "resolved_url": resolved,
+        "host": parsed.netloc,
+        "fetched": False,
+        "sha256": None,
+        "banner_head": "",
+    }
+    if scheme not in ("http", "https") or not host:
+        base["skip_reason"] = "unsupported_scheme"
+        return base
+
+    # Strictly enforce signed scope BEFORE touching DNS or sockets
+    if not guard._target_in_scope(host) or technique not in guard.techniques:
+        base["skip_reason"] = "out_of_scope_url_only"
+        return base
+
+    try:
+        resp = scoped_request(
+            guard,
+            "js_script_static_probe",
+            resolved,
+            technique=technique,
+            headers={"User-Agent": "Drishti-EASM/1.0"},
+            timeout=3.0,
+            max_response_bytes=MAX_JS_SCRIPT_BYTES,
+        )
+        if 200 <= resp.status_code < 300 and resp.content:
+            base["fetched"] = True
+            base["sha256"] = hashlib.sha256(resp.content).hexdigest()
+            base["banner_head"] = resp.content[:MAX_JS_BANNER_CHARS].decode("utf-8", errors="ignore")
+        else:
+            base["skip_reason"] = f"http_{resp.status_code}"
+    except OutOfScopeError:
+        base["skip_reason"] = "scope_rejected"
+    except Exception:
+        base["skip_reason"] = "fetch_error"
+    return base
+
+
 def probe_http(fqdn: str, guard: ScopeGuard, mode: str = "lab") -> dict:
     technique = "active_lab" if mode == "lab" else "passive"
     guard.require("http_get_probe", fqdn, technique=technique)
@@ -90,11 +150,9 @@ def probe_http(fqdn: str, guard: ScopeGuard, mode: str = "lab") -> dict:
             for tag in soup.find_all("script"):
                 src = tag.get("src")
                 if src:
-                    scripts.append({
-                        "src": src,
-                        "integrity": tag.get("integrity"),
-                        "host": urlparse(src).netloc,
-                    })
+                    meta = fetch_in_scope_script_metadata(src, str(r.url), guard, technique=technique)
+                    meta["integrity"] = tag.get("integrity")
+                    scripts.append(meta)
 
             links = [a.get("href") for a in soup.find_all("a") if a.get("href")]
             meta = {m.get("name", "").lower(): m.get("content", "") for m in soup.find_all("meta") if m.get("name")}
