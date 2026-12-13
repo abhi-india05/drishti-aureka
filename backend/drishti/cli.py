@@ -2,7 +2,8 @@ import json
 import typer
 from drishti.bench.evaluate import run_benchmark
 from drishti.core.config import get_settings
-from drishti.core.db import get_session_factory
+from drishti.core.db import build_engine, get_session_factory
+from drishti.core.migrations import run_migrations_for_engine
 from drishti.core.scope_guard import sign_manifest, verify_audit_chain
 from drishti.stages.orchestrator import run_full_scan
 
@@ -39,6 +40,15 @@ def cmd_audit_verify():
     with SessionLocal() as db:
         res = verify_audit_chain(db)
         typer.echo(json.dumps(res, indent=2))
+
+
+@app.command("db-migrate")
+def cmd_db_migrate(no_backup: bool = typer.Option(False, help="Skip pre-migration backup")):
+    # Build without auto-migrating so this command owns the migration pass and
+    # can report the versions it applied and the backup it created.
+    engine = build_engine(apply_migrations=False)
+    res = run_migrations_for_engine(engine, create_backup=not no_backup)
+    typer.echo(json.dumps(res, indent=2))
 
 
 if __name__ == "__main__":

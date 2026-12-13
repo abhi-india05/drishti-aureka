@@ -74,6 +74,8 @@ class Technology(Base):
     cpe: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     category: Mapped[str] = mapped_column(String(64))
     confidence: Mapped[float] = mapped_column(Float, default=0.0)
+    source_url: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)
+    fingerprint_method: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     first_seen_scan: Mapped[int] = mapped_column(Integer)
     last_seen_scan: Mapped[int] = mapped_column(Integer)
     status: Mapped[str] = mapped_column(String(16), default="active")
@@ -215,3 +217,37 @@ class LlmCache(Base):
     response: Mapped[dict] = mapped_column(JSON)
     provider: Mapped[str] = mapped_column(String(32))
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class AnalystFeedback(Base):
+    """Audited analyst confirm/reject decisions with frozen feature snapshot for leakage-free retraining."""
+    __tablename__ = "analyst_feedback"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    subject_type: Mapped[str] = mapped_column(String(32), default="asset", index=True)
+    subject_id: Mapped[int] = mapped_column(Integer, index=True)
+    entity_key: Mapped[str] = mapped_column(String(255))
+    label: Mapped[str] = mapped_column(String(32))  # confirmed | rejected
+    note: Mapped[str] = mapped_column(Text, default="")
+    reviewer: Mapped[str] = mapped_column(String(64), default="analyst")
+    status: Mapped[str] = mapped_column(String(32), default="approved", index=True)  # approved | superseded
+    scan_id: Mapped[Optional[int]] = mapped_column(ForeignKey("scans.id"), nullable=True)
+    feature_snapshot: Mapped[list] = mapped_column(JSON, default=list)
+    audit_log_id: Mapped[Optional[int]] = mapped_column(ForeignKey("audit_log.id"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class AttributionModelVersion(Base):
+    """Versioned, JSON-serialised attribution models (no pickle) with full training provenance."""
+    __tablename__ = "attribution_models"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    version_tag: Mapped[str] = mapped_column(String(64), unique=True)
+    trained_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    base_synthetic_count: Mapped[int] = mapped_column(Integer, default=0)
+    feedback_row_count: Mapped[int] = mapped_column(Integer, default=0)
+    feedback_ids: Mapped[list] = mapped_column(JSON, default=list)
+    cv_strategy: Mapped[str] = mapped_column(String(64), default="StratifiedGroupKFold")
+    metrics: Mapped[dict] = mapped_column(JSON, default=dict)
+    threshold: Mapped[float] = mapped_column(Float, default=0.65)
+    artifact_json: Mapped[dict] = mapped_column(JSON, default=dict)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
+    audit_log_id: Mapped[Optional[int]] = mapped_column(ForeignKey("audit_log.id"), nullable=True)

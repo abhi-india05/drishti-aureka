@@ -11,7 +11,10 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 
 def test_full_e2e_scan_benchmark_and_diff(tmp_path: Path):
     test_scope = tmp_path / "scope.yaml"
-    test_scope.write_text((REPO_ROOT / "scope.yaml").read_text(encoding="utf-8"), encoding="utf-8")
+    template_scope = REPO_ROOT / "scope.lab.example.yaml"
+    if not template_scope.exists():
+        template_scope = REPO_ROOT / "scope.yaml"
+    test_scope.write_text(template_scope.read_text(encoding="utf-8"), encoding="utf-8")
     test_secret = "drishti-e2e-test-secret-material-32-bytes"
     sign_manifest(test_scope, test_secret)
     cfg = Settings(

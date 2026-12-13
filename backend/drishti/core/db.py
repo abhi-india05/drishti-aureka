@@ -5,10 +5,11 @@ from sqlalchemy.engine import make_url
 from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker, Session
 from drishti.core.config import get_settings
+from drishti.core.migrations import run_migrations_for_engine
 from drishti.core.models import Base
 
 
-def build_engine(db_url: str | None = None):
+def build_engine(db_url: str | None = None, *, apply_migrations: bool = True):
     url = db_url or get_settings().db_url
     parsed_url = make_url(url)
     connect_args = {}
@@ -34,6 +35,11 @@ def build_engine(db_url: str | None = None):
                 raise RuntimeError(f"SQLite WAL mode unavailable (got {journal_mode!r}).")
 
     Base.metadata.create_all(engine)
+    # ``apply_migrations=False`` lets tooling (CLI ``db-migrate``) run the
+    # migration runner itself so it can report exactly what it applied and
+    # create a pre-migration backup. It must never be used by the API.
+    if is_sqlite and apply_migrations:
+        run_migrations_for_engine(engine, create_backup=True)
     return engine
 
 
