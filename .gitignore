@@ -170,6 +170,16 @@ ehthumbs.db
 Desktop.ini
 $RECYCLE.BIN/
 
+graphify-out/
+
+AGENTS.md
+.agents/
+.opencode/
+.claude/
+.copilot/
+.github/agents/
+.github/copilot-instructions.md
+
 # ----------------------------
 # Local tooling / environment
 # ----------------------------

@@ -20,6 +20,10 @@ def inspect_tls_cert(fqdn: str, guard: ScopeGuard, port: int = 443) -> dict:
     _, addresses = guard.require_url(
         "tls_handshake", f"https://{fqdn}:{port}/", technique="passive"
     )
+    # Certificate inventory intentionally inspects the *presented* certificate,
+    # including self-signed/expired lab certificates, so chain/hostname
+    # verification is disabled here. This collector only reads certificate
+    # metadata; all scope, DNS-pinning and peer-IP checks still apply below.
     ctx = ssl.create_default_context()
     ctx.check_hostname = False
     ctx.verify_mode = ssl.CERT_NONE

@@ -79,6 +79,19 @@ class ScopeGuard:
         ))
         self.db.commit()
 
+    @staticmethod
+    def _ascii_name(host: str) -> str | None:
+        """Normalize a DNS name to its ASCII (IDNA) form, rejecting unsafe input."""
+        candidate = host.strip().rstrip(".").lower()
+        if not candidate:
+            return None
+        if any(ord(ch) < 0x21 or ord(ch) == 0x7F for ch in candidate):
+            return None
+        try:
+            return candidate.encode("idna").decode("ascii")
+        except (UnicodeError, ValueError):
+            return None
+
     def _target_in_scope(self, target: str) -> bool:
         """Parse hostnames and IP literals safely, including bracketed IPv6 URLs."""
         raw = target.strip()
@@ -108,7 +121,13 @@ class ScopeGuard:
             # Reject malformed IP-looking strings rather than treating them as DNS names.
             if any(ch in clean for ch in ":[]"):
                 return False
-            return any(clean == d or clean.endswith(f".{d}") for d in self.domains)
+            ascii_name = self._ascii_name(clean)
+            if ascii_name is None:
+                return False
+            normalized_domains = {d for d in (self._ascii_name(x) for x in self.domains) if d}
+            return any(
+                ascii_name == d or ascii_name.endswith(f".{d}") for d in normalized_domains
+            )
 
     def require_url(
         self, action: str, url: str, technique: str = "passive"

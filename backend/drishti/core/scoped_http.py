@@ -1,6 +1,21 @@
+"""Scope-enforced HTTP/TCP transport.
+
+All outbound target traffic must go through this module. The transport:
+
+* authorizes the URL and every DNS answer against the signed scope manifest,
+* pins the connection to an already-authorized address (no second resolution),
+* verifies the actual connected peer before any request bytes are sent,
+* derives the ``Host`` header exclusively from the authorized URL, and
+* never follows redirects.
+
+Callers may not supply ``Host``/``Transfer-Encoding`` headers, and header
+names/values are validated against CRLF injection.
+"""
+
 import http.client
 import ipaddress
 import json
+import re
 import socket
 import ssl
 from urllib.parse import urlunsplit
@@ -9,12 +24,69 @@ import httpx
 
 from drishti.core.scope_guard import ScopeGuard
 
+_DEFAULT_PORTS = {"http": 80, "https": 443}
+_HEADER_NAME_RE = re.compile(r"^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$")
+# Headers fully controlled by the transport; callers must not set them.
+_FORBIDDEN_HEADERS = {"host", "transfer-encoding", "connection", "content-length"}
+
 
 def _normalized_ip(value: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address:
     address = ipaddress.ip_address(value)
     if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped:
         return address.ipv4_mapped
     return address
+
+
+def _ascii_hostname(parsed) -> tuple[str, int, str]:
+    """Derive the authoritative ASCII hostname, port and Host header from a URL.
+
+    The Host header is generated only from the URL that the scope guard already
+    authorized; nothing from caller-supplied headers can influence it.
+    """
+    scheme = parsed.scheme.lower()
+    if scheme not in _DEFAULT_PORTS:
+        raise ValueError("only http and https URLs are supported by the scoped transport")
+    hostname = parsed.hostname
+    if not hostname:
+        raise ValueError("URL has no hostname")
+    try:
+        ip = ipaddress.ip_address(hostname)
+        ascii_host = ip.compressed
+    except ValueError:
+        ascii_host = hostname.encode("idna").decode("ascii").lower().rstrip(".")
+        if not ascii_host:
+            raise ValueError("URL has an empty hostname")
+    port = parsed.port
+    if port is None:
+        port = _DEFAULT_PORTS[scheme]
+    if not 0 < port <= 65535:
+        raise ValueError("URL port must be between 1 and 65535")
+    host_header = f"[{ascii_host}]" if ":" in ascii_host else ascii_host
+    if port != _DEFAULT_PORTS[scheme]:
+        host_header = f"{host_header}:{port}"
+    return ascii_host, port, host_header
+
+
+def _validated_headers(headers: dict[str, str] | None) -> dict[str, str]:
+    """Validate caller headers and reject transport-controlled headers."""
+    validated: dict[str, str] = {}
+    for raw_name, raw_value in (headers or {}).items():
+        if not isinstance(raw_name, str) or not isinstance(raw_value, str):
+            raise ValueError("HTTP header names and values must be strings.")
+        name = raw_name.strip()
+        if not name or not _HEADER_NAME_RE.match(name):
+            raise ValueError("HTTP header name is invalid.")
+        if any(ch in raw_value for ch in "\r\n\0"):
+            raise ValueError("HTTP header values must not contain line breaks.")
+        if name.lower() in _FORBIDDEN_HEADERS:
+            raise ValueError(
+                f"The '{name}' header is managed by the scoped transport and cannot be supplied."
+            )
+        lowered = name.lower()
+        if lowered in {existing.lower() for existing in validated}:
+            raise ValueError(f"Duplicate HTTP header '{name}' is not allowed.")
+        validated[name] = raw_value
+    return validated
 
 
 def open_pinned_socket(
@@ -26,6 +98,7 @@ def open_pinned_socket(
     tls_context: ssl.SSLContext | None = None,
     server_hostname: str | None = None,
 ) -> socket.socket:
+    """Connect to one pre-authorized address and verify the connected peer."""
     family, socktype, protocol, _, sockaddr = address_info
     expected_peer = _normalized_ip(sockaddr[0])
     sock = socket.socket(family, socktype, protocol)
@@ -50,6 +123,27 @@ def open_pinned_socket(
     except Exception:
         sock.close()
         raise
+
+
+def scoped_connect(
+    guard: ScopeGuard,
+    action: str,
+    fqdn: str,
+    port: int,
+    technique: str = "active_lab",
+    timeout: float = 2.0,
+) -> socket.socket:
+    """Scope-authorized TCP connection with DNS pinning and peer verification.
+
+    Used for banner grabbing and other non-HTTP active probes so they enforce
+    exactly the same rules as :func:`scoped_request`.
+    """
+    _, addresses = guard.require_url(
+        action, f"http://{fqdn}:{port}/", technique=technique
+    )
+    if not addresses:
+        guard.reject(action, fqdn, technique, "no authorized address available")
+    return open_pinned_socket(addresses[0], timeout, guard, action, technique)
 
 
 class _PinnedHTTPConnection(http.client.HTTPConnection):
@@ -100,27 +194,19 @@ def scoped_request(
     verify_tls: bool = True,
     max_response_bytes: int = 2_000_000,
 ) -> httpx.Response:
-    parsed, addresses = guard.require_url(action, url, technique)
-    scheme = parsed.scheme.lower()
-    try:
-        hostname = ipaddress.ip_address(parsed.hostname).compressed
-    except ValueError:
-        hostname = parsed.hostname.encode("idna").decode("ascii").lower().rstrip(".")
-    port = parsed.port
-    if port is None:
-        port = 443 if scheme == "https" else 80
-    request_path = urlunsplit(("", "", parsed.path or "/", parsed.query, ""))
-    host_header = f"[{hostname}]" if ":" in hostname else hostname
-    if port != (443 if scheme == "https" else 80):
-        host_header = f"{host_header}:{port}"
+    if not verify_tls:
+        raise ValueError("TLS certificate verification cannot be disabled by callers.")
+    if not isinstance(method, str) or not _HEADER_NAME_RE.match(method.strip()):
+        raise ValueError("Invalid HTTP method.")
 
-    request_headers = {"Host": host_header, "Connection": "close"}
-    request_headers.update(headers or {})
-    if any("\r" in key or "\n" in key or "\r" in value or "\n" in value
-           for key, value in request_headers.items()):
-        raise ValueError("HTTP header names and values must not contain line breaks.")
-    if "host" in {key.lower() for key in request_headers if key != "Host"}:
-        raise ValueError("The HTTP Host header is managed by the scoped transport.")
+    request_headers = _validated_headers(headers)
+    parsed, addresses = guard.require_url(action, url, technique)
+    hostname, port, host_header = _ascii_hostname(parsed)
+    request_path = urlunsplit(("", "", parsed.path or "/", parsed.query, ""))
+
+    tls_context = None
+    if parsed.scheme.lower() == "https":
+        tls_context = ssl.create_default_context()
 
     body = None
     if json_body is not None:
@@ -128,15 +214,8 @@ def scoped_request(
         request_headers["Content-Type"] = "application/json"
         request_headers["Content-Length"] = str(len(body))
 
-    tls_context = None
-    if scheme == "https":
-        tls_context = ssl.create_default_context()
-        if not verify_tls:
-            tls_context.check_hostname = False
-            tls_context.verify_mode = ssl.CERT_NONE
-
     address_info = addresses[0]
-    if scheme == "https":
+    if parsed.scheme.lower() == "https":
         connection = _PinnedHTTPSConnection(
             hostname, port, address_info, timeout, guard, action, technique, tls_context
         )
@@ -149,9 +228,9 @@ def scoped_request(
     try:
         connection.putrequest(method.upper(), request_path, skip_host=True)
         for name, value in request_headers.items():
-            if name.lower() != "host":
-                connection.putheader(name, value)
+            connection.putheader(name, value)
         connection.putheader("Host", host_header)
+        connection.putheader("Connection", "close")
         connection.endheaders(body)
         response = connection.getresponse()
         content = response.read(max_response_bytes + 1)
