@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 from sqlalchemy.orm import Session
 from drishti.core.config import Settings, get_settings
 from drishti.core.models import (
-    ApiEndpoint, Asset, Dependency, EntityObservation, Finding, Scan, Technology,
+    ApiEndpoint, Asset, Dependency, EntityObservation, Finding, Scan, Technology, ThirdParty,
 )
 from drishti.core.scope_guard import ScopeGuard
 from drishti.llm.gateway import LlmGateway
@@ -40,6 +40,30 @@ def _persist_scan_observations(db: Session, scan_id: int) -> None:
             }
             db.add(EntityObservation(
                 scan_id=scan_id, entity_type=entity_type, entity_id=entity.id,
+                snapshot=snapshot,
+            ))
+
+    # Also snapshot ThirdParty vendors active in this scan's dependencies for full historical time travel
+    active_tp_ids = {
+        d.third_party_id
+        for d in db.query(Dependency).filter(Dependency.status == "active").all()
+    }
+    if active_tp_ids:
+        for tp in db.query(ThirdParty).filter(ThirdParty.id.in_(active_tp_ids)).all():
+            exists = (
+                db.query(EntityObservation)
+                .filter_by(scan_id=scan_id, entity_type="third_party", entity_id=tp.id)
+                .first()
+            )
+            if exists is not None:
+                continue
+            snapshot = {
+                column.name: getattr(tp, column.name)
+                for column in ThirdParty.__table__.columns
+                if column.name not in {"id"}
+            }
+            db.add(EntityObservation(
+                scan_id=scan_id, entity_type="third_party", entity_id=tp.id,
                 snapshot=snapshot,
             ))
     db.commit()

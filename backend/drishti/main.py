@@ -19,6 +19,13 @@ from drishti.core.models import (
 )
 from drishti.core.scope_guard import verify_audit_chain
 from drishti.engines.attribution import PRD_MAX_CALIBRATION_ECE, PRD_MIN_ATTRIBUTION_F1
+from drishti.engines.board_brief import build_board_brief
+from drishti.engines.compliance import (
+    REGULATORY_DISCLAIMER,
+    load_compliance_config,
+    normalize_compliance_tags,
+    summarize_regulatory_themes,
+)
 from drishti.engines.graph_risk import build_attack_surface_graph, compute_vendor_blast_radius
 from drishti.engines.model_registry import (
     DEFAULT_MIN_FEEDBACK_FOR_RETRAIN,
@@ -109,25 +116,84 @@ class RetrainRequest(BaseModel):
     max_ece: float = Field(default=PRD_MAX_CALIBRATION_ECE, ge=0.0, le=1.0)
 
 
+def _resolve_scan_param(scan_id: int | None, scan: int | None) -> int | None:
+    """Supports both ?scan_id=K (existing convention) and ?scan=K (TRD convention)."""
+    if scan_id is not None and scan is not None and scan_id != scan:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Conflicting scan parameters: scan_id={scan_id} vs scan={scan}.",
+        )
+    chosen = scan_id if scan_id is not None else scan
+    if chosen is not None and chosen <= 0:
+        raise HTTPException(status_code=422, detail="Scan ID must be a positive integer.")
+    return chosen
+
+
+def _validate_completed_scan(db: Session, requested_scan_id: int | None) -> Scan | None:
+    """Validates an explicitly requested historical scan ID (must exist and be completed).
+    Returns None when requested_scan_id is None (live/latest default).
+    """
+    if requested_scan_id is None:
+        return None
+    scan_row = db.get(Scan, requested_scan_id)
+    if scan_row is None:
+        raise HTTPException(status_code=404, detail=f"Scan #{requested_scan_id} not found.")
+    if scan_row.status != "completed":
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"Scan #{requested_scan_id} has status '{scan_row.status}'; "
+                f"historical time-travel only supports completed scans."
+            ),
+        )
+    return scan_row
+
+
 def _active_at_scan(query, model, scan_id: int | None):
-    """Return entity objects materialised from the selected scan's immutable snapshot."""
+    """Return entity objects materialised from the selected scan's immutable snapshot.
+    Never falls back to mutable current state when scan_id is explicitly provided.
+    """
     if scan_id is None:
         return query.filter(model.status == "active").all()
     entity_type = {
         Asset: "asset", Technology: "technology", ApiEndpoint: "api",
-        Finding: "finding", Dependency: "dependency",
+        Finding: "finding", Dependency: "dependency", ThirdParty: "third_party",
     }.get(model)
     if not entity_type:
-        return query.filter(model.status == "active").all()
+        return []
     observations = (
         query.session.query(EntityObservation)
         .filter(
             EntityObservation.scan_id == scan_id,
             EntityObservation.entity_type == entity_type,
         )
+        .order_by(EntityObservation.entity_id.asc())
         .all()
     )
     return [model(id=o.entity_id, **(o.snapshot or {})) for o in observations]
+
+
+def _third_parties_at_scan(db: Session, scan_id: int | None, deps: list[Dependency]) -> tuple[list[ThirdParty], bool]:
+    """Returns (third_parties, snapshot_available) strictly scoped to scan_id without leaking future vendors."""
+    if scan_id is None:
+        return db.query(ThirdParty).order_by(ThirdParty.risk_score.desc(), ThirdParty.id.asc()).all(), True
+
+    snap_tps = _active_at_scan(db.query(ThirdParty), ThirdParty, scan_id)
+    if snap_tps:
+        return sorted(snap_tps, key=lambda t: (-float(t.risk_score or 0.0), t.id)), True
+
+    # Pre-Day-4 completed scans without third_party observations:
+    # restrict strictly to vendor IDs present in that scan's immutable Dependency observations
+    dep_tp_ids = {d.third_party_id for d in deps}
+    if not dep_tp_ids:
+        return [], True
+    fallback_tps = (
+        db.query(ThirdParty)
+        .filter(ThirdParty.id.in_(dep_tp_ids))
+        .order_by(ThirdParty.risk_score.desc(), ThirdParty.id.asc())
+        .all()
+    )
+    return fallback_tps, False
 
 
 def _scope_org_and_domains() -> tuple[str, list[str]]:
@@ -205,42 +271,71 @@ def trigger_scan(req: ScanRequest, db: Session = Depends(get_db)):
 
 
 @app.get("/scans")
-def list_scans(db: Session = Depends(get_db)):
-    scans = db.query(Scan).order_by(Scan.id.desc()).all()
+def list_scans(
+    status: str | None = Query(default=None),
+    order: Literal["asc", "desc"] = Query(default="desc"),
+    db: Session = Depends(get_db),
+):
+    q = db.query(Scan)
+    if status:
+        q = q.filter(Scan.status == status.strip().lower())
+    q = q.order_by(Scan.id.asc() if order == "asc" else Scan.id.desc())
+    scans = q.all()
     return [
         {
-            "id": s.id, "mode": s.mode, "status": s.status,
-            "started_at": s.started_at.isoformat(), "stats": s.stats,
+            "id": s.id,
+            "mode": s.mode,
+            "status": s.status,
+            "started_at": s.started_at.isoformat() if s.started_at else None,
+            "finished_at": s.finished_at.isoformat() if s.finished_at else None,
+            "has_observations": db.query(EntityObservation.id).filter_by(scan_id=s.id).first() is not None,
+            "stats": s.stats,
         }
         for s in scans
     ]
 
 
 @app.get("/overview")
-def get_overview(scan_id: int | None = Query(default=None), db: Session = Depends(get_db)):
-    scans = db.query(Scan).filter(Scan.status == "completed").order_by(Scan.id.desc()).all()
-    if not scans:
+def get_overview(
+    scan_id: int | None = Query(default=None),
+    scan: int | None = Query(default=None),
+    db: Session = Depends(get_db),
+):
+    requested_sid = _resolve_scan_param(scan_id, scan)
+    completed_scans = db.query(Scan).filter(Scan.status == "completed").order_by(Scan.id.desc()).all()
+    if not completed_scans:
+        if requested_sid is not None:
+            _validate_completed_scan(db, requested_sid)
         return {"empty": True, "message": "No scans executed yet. Click 'Run Scan' to begin."}
 
-    target_scan = next((s for s in scans if s.id == scan_id), scans[0]) if scan_id else scans[0]
+    if requested_sid is not None:
+        target_scan = _validate_completed_scan(db, requested_sid)
+    else:
+        target_scan = completed_scans[0]
+    assert target_scan is not None
     sid = target_scan.id
+    is_historical = sid != completed_scans[0].id
 
     assets = _active_at_scan(db.query(Asset), Asset, sid)
     findings = _active_at_scan(db.query(Finding), Finding, sid)
     apis = _active_at_scan(db.query(ApiEndpoint), ApiEndpoint, sid)
-    tps = db.query(ThirdParty).all()
-    changes = db.query(ChangeEvent).filter(ChangeEvent.scan_id == sid).all()
+    deps = _active_at_scan(db.query(Dependency), Dependency, sid)
+    tps, tp_hist_avail = _third_parties_at_scan(db, sid, deps)
+    changes = db.query(ChangeEvent).filter(ChangeEvent.scan_id == sid).order_by(ChangeEvent.id.desc()).all()
+    has_observations = db.query(EntityObservation.id).filter_by(scan_id=sid).first() is not None
 
+    comp_cfg = load_compliance_config(get_settings().cache_dir)
     actionable = [f for f in findings if f.verdict in ("Applicable", "Likely")]
-    total_risk = round(sum(f.risk_score for f in actionable), 1)
+    total_risk = round(sum(float(f.risk_score or 0.0) for f in actionable), 1)
 
     remed_map: dict[str, dict] = defaultdict(lambda: {"action": "", "risk_removed": 0.0, "finding_count": 0, "compliance": set()})
     for f in actionable:
         act = f.remediation_action or f.title
         remed_map[act]["action"] = act
-        remed_map[act]["risk_removed"] = round(remed_map[act]["risk_removed"] + f.risk_score, 1)
+        remed_map[act]["risk_removed"] = round(remed_map[act]["risk_removed"] + float(f.risk_score or 0.0), 1)
         remed_map[act]["finding_count"] += 1
-        remed_map[act]["compliance"].update(f.compliance_tags or [])
+        for tag in normalize_compliance_tags(f.compliance_tags, cfg=comp_cfg):
+            remed_map[act]["compliance"].add(f"{tag['document']} — {tag['theme']}")
 
     fix_first = sorted(
         [
@@ -253,16 +348,22 @@ def get_overview(scan_id: int | None = Query(default=None), db: Session = Depend
             }
             for v in remed_map.values()
         ],
-        key=lambda x: x["risk_removed"],
-        reverse=True,
+        key=lambda x: (-x["risk_removed"], x["action"]),
     )[:6]
 
     asset_map = {a.id: a.fqdn for a in assets}
-    top_risks = sorted(actionable, key=lambda f: f.risk_score, reverse=True)[:6]
+    top_risks = sorted(actionable, key=lambda f: (-float(f.risk_score or 0.0), f.id))[:6]
+    reg_summary = summarize_regulatory_themes(actionable, cfg=comp_cfg)
 
     return {
         "scan_id": sid,
         "mode": target_scan.mode,
+        "status": target_scan.status,
+        "started_at": target_scan.started_at.isoformat() if target_scan.started_at else None,
+        "finished_at": target_scan.finished_at.isoformat() if target_scan.finished_at else None,
+        "is_historical": is_historical,
+        "historical_data_available": has_observations,
+        "third_party_snapshot_available": tp_hist_avail,
         "kpis": {
             "total_risk": total_risk,
             "risk_delta": (target_scan.stats or {}).get("risk_delta_since_prev", 0.0),
@@ -275,11 +376,14 @@ def get_overview(scan_id: int | None = Query(default=None), db: Session = Depend
             "third_parties": len(tps),
         },
         "cve_funnel": (target_scan.stats or {}).get("cve_funnel", {}),
+        "regulatory_summary": reg_summary,
+        "regulatory_disclaimer": comp_cfg.get("disclaimer", REGULATORY_DISCLAIMER),
         "top_risks": [
             {
                 "id": f.id, "title": f.title, "asset": asset_map.get(f.asset_id, ""),
                 "kind": f.kind, "severity": f.severity, "risk_score": f.risk_score,
-                "confidence": f.confidence, "compliance_tags": f.compliance_tags,
+                "confidence": f.confidence,
+                "compliance_tags": normalize_compliance_tags(f.compliance_tags, cfg=comp_cfg),
             }
             for f in top_risks
         ],
@@ -296,8 +400,14 @@ def get_overview(scan_id: int | None = Query(default=None), db: Session = Depend
 
 
 @app.get("/assets")
-def list_assets(scan_id: int | None = Query(default=None), db: Session = Depends(get_db)):
-    assets = sorted(_active_at_scan(db.query(Asset), Asset, scan_id), key=lambda a: a.criticality, reverse=True)
+def list_assets(
+    scan_id: int | None = Query(default=None),
+    scan: int | None = Query(default=None),
+    db: Session = Depends(get_db),
+):
+    sid = _resolve_scan_param(scan_id, scan)
+    _validate_completed_scan(db, sid)
+    assets = sorted(_active_at_scan(db.query(Asset), Asset, sid), key=lambda a: (-int(a.criticality or 0), a.id))
     return [
         {
             "id": a.id, "fqdn": a.fqdn, "ip": a.ip, "env": a.env, "env_conf": a.env_conf,
@@ -308,6 +418,65 @@ def list_assets(scan_id: int | None = Query(default=None), db: Session = Depends
             "infra_info": a.infra_info, "ports": a.ports, "cert_info": a.cert_info,
         }
         for a in assets
+    ]
+
+
+@app.get("/infrastructure")
+def list_infrastructure(
+    scan_id: int | None = Query(default=None),
+    scan: int | None = Query(default=None),
+    db: Session = Depends(get_db),
+):
+    sid = _resolve_scan_param(scan_id, scan)
+    _validate_completed_scan(db, sid)
+    assets = sorted(_active_at_scan(db.query(Asset), Asset, sid), key=lambda a: (a.fqdn or "", a.id))
+    return [
+        {
+            "asset_id": a.id,
+            "fqdn": a.fqdn,
+            "env": a.env,
+            "ip": a.ip,
+            "asn": (a.infra_info or {}).get("asn", "unknown"),
+            "as_org": (a.infra_info or {}).get("as_org", "unknown"),
+            "cloud": (a.infra_info or {}).get("cloud", "none"),
+            "cdn_waf": (a.infra_info or {}).get("cdn_waf", "none"),
+            "dns_provider": (a.infra_info or {}).get("dns_provider", "unknown"),
+            "ports": a.ports or [],
+            "tls": a.cert_info or {},
+            "dns_records": a.dns_records or [],
+        }
+        for a in assets
+    ]
+
+
+@app.get("/technologies")
+def list_technologies(
+    scan_id: int | None = Query(default=None),
+    scan: int | None = Query(default=None),
+    db: Session = Depends(get_db),
+):
+    sid = _resolve_scan_param(scan_id, scan)
+    _validate_completed_scan(db, sid)
+    techs = sorted(_active_at_scan(db.query(Technology), Technology, sid), key=lambda t: (t.product or "", t.id))
+    asset_map = {a.id: a.fqdn for a in _active_at_scan(db.query(Asset), Asset, sid)}
+    return [
+        {
+            "id": t.id,
+            "asset_id": t.asset_id,
+            "asset": asset_map.get(t.asset_id, ""),
+            "product": t.product,
+            "vendor": t.vendor,
+            "version": t.version,
+            "upstream_version": t.upstream_version,
+            "distro": t.distro,
+            "distro_pkg_rev": t.distro_pkg_rev,
+            "cpe": t.cpe,
+            "category": t.category,
+            "confidence": t.confidence,
+            "source_url": t.source_url,
+            "fingerprint_method": t.fingerprint_method,
+        }
+        for t in techs
     ]
 
 
@@ -578,6 +747,7 @@ SORT_DIRECTIONS = Literal["asc", "desc"]
 @app.get("/apis")
 def list_apis(
     scan_id: int | None = Query(default=None),
+    scan: int | None = Query(default=None),
     sort_by: API_SORT_FIELDS = Query(default="risk_score"),
     sort_dir: SORT_DIRECTIONS = Query(default="desc"),
     env: str | None = Query(default=None),
@@ -586,8 +756,10 @@ def list_apis(
     documented: bool | None = Query(default=None),
     db: Session = Depends(get_db),
 ):
-    apis = _active_at_scan(db.query(ApiEndpoint), ApiEndpoint, scan_id)
-    asset_map = {a.id: a for a in _active_at_scan(db.query(Asset), Asset, scan_id)}
+    sid = _resolve_scan_param(scan_id, scan)
+    _validate_completed_scan(db, sid)
+    apis = _active_at_scan(db.query(ApiEndpoint), ApiEndpoint, sid)
+    asset_map = {a.id: a for a in _active_at_scan(db.query(Asset), Asset, sid)}
 
     rows = [
         {
@@ -620,7 +792,6 @@ def list_apis(
     if documented is not None:
         rows = [r for r in rows if r["documented"] is documented]
 
-    # Deterministic two-pass stable sort: secondary tie-breaker (-risk_score, id), then primary sort_by
     rows.sort(key=lambda r: (-r["risk_score"], r["id"]))
     key_extractors = {
         "risk_score": lambda r: r["risk_score"],
@@ -637,18 +808,18 @@ def list_apis(
 @app.get("/changes")
 def list_changes(
     scan_id: int | None = Query(default=None),
+    scan: int | None = Query(default=None),
     entity_type: str | None = Query(default=None),
     db: Session = Depends(get_db),
 ):
-    target_scan = None
-    if scan_id is not None:
-        target_scan = db.get(Scan, scan_id)
-        if target_scan is None:
-            raise HTTPException(status_code=404, detail=f"Scan #{scan_id} not found")
+    sid = _resolve_scan_param(scan_id, scan)
+    if sid is not None:
+        target_scan = _validate_completed_scan(db, sid)
     else:
         target_scan = db.query(Scan).filter(Scan.status == "completed").order_by(Scan.id.desc()).first()
         if target_scan is None:
             return []
+    assert target_scan is not None
 
     q = db.query(ChangeEvent).filter(ChangeEvent.scan_id == target_scan.id)
     if entity_type:
@@ -672,11 +843,21 @@ def list_changes(
 
 
 @app.get("/vulnerabilities")
-def list_vulnerabilities(scan_id: int | None = Query(default=None), db: Session = Depends(get_db)):
-    findings = sorted(_active_at_scan(db.query(Finding), Finding, scan_id), key=lambda a: a.risk_score, reverse=True)
-    asset_map = {a.id: a.fqdn for a in _active_at_scan(db.query(Asset), Asset, scan_id)}
+def list_vulnerabilities(
+    scan_id: int | None = Query(default=None),
+    scan: int | None = Query(default=None),
+    db: Session = Depends(get_db),
+):
+    sid = _resolve_scan_param(scan_id, scan)
+    _validate_completed_scan(db, sid)
+    comp_cfg = load_compliance_config(get_settings().cache_dir)
+
+    findings = sorted(_active_at_scan(db.query(Finding), Finding, sid), key=lambda a: (-float(a.risk_score or 0.0), a.id))
+    asset_map = {a.id: a.fqdn for a in _active_at_scan(db.query(Asset), Asset, sid)}
     cve_map = {c.id: c for c in db.query(CveRecord).all()}
-    tech_map = {t.id: t for t in db.query(Technology).all()}
+    # Strictly scan-scoped Technology snapshot — never leaks newer technology versions into historical scans!
+    tech_map = {t.id: t for t in _active_at_scan(db.query(Technology), Technology, sid)}
+
     return [
         {
             "id": f.id, "kind": f.kind, "asset": asset_map.get(f.asset_id, ""),
@@ -692,23 +873,32 @@ def list_vulnerabilities(scan_id: int | None = Query(default=None), db: Session 
             "affected_ranges": (f.signals or {}).get("affected_ranges", []),
             "source_url": (f.signals or {}).get("source_url") or (tech_map[f.tech_id].source_url if f.tech_id in tech_map else None),
             "fingerprint_method": (f.signals or {}).get("fingerprint_method") or (tech_map[f.tech_id].fingerprint_method if f.tech_id in tech_map else None),
-            "compliance_tags": f.compliance_tags, "remediation_action": f.remediation_action,
+            "compliance_tags": normalize_compliance_tags(f.compliance_tags, cfg=comp_cfg),
+            "remediation_action": f.remediation_action,
         }
         for f in findings
     ]
 
 
 @app.get("/third-parties")
-def list_third_parties(db: Session = Depends(get_db)):
-    tps = db.query(ThirdParty).order_by(ThirdParty.risk_score.desc()).all()
-    deps = db.query(Dependency).filter(Dependency.status == "active").all()
-    asset_map = {a.id: a.fqdn for a in db.query(Asset).all()}
+def list_third_parties(
+    scan_id: int | None = Query(default=None),
+    scan: int | None = Query(default=None),
+    db: Session = Depends(get_db),
+):
+    sid = _resolve_scan_param(scan_id, scan)
+    _validate_completed_scan(db, sid)
+    deps = _active_at_scan(db.query(Dependency), Dependency, sid)
+    asset_map = {a.id: a.fqdn for a in _active_at_scan(db.query(Asset), Asset, sid)}
+    tps, snap_avail = _third_parties_at_scan(db, sid, deps)
+
     res = []
     for t in tps:
         t_deps = [d for d in deps if d.third_party_id == t.id]
         res.append({
             "id": t.id, "name": t.name, "category": t.category,
             "sensitivity": t.sensitivity, "criticality": t.criticality, "risk_score": t.risk_score,
+            "historical_snapshot_available": snap_avail,
             "dependencies": [
                 {"id": d.id, "asset": asset_map.get(d.asset_id, ""), "kind": d.kind, "detail": d.detail, "has_sri": d.has_sri, "confidence": d.confidence}
                 for d in t_deps
@@ -718,31 +908,56 @@ def list_third_parties(db: Session = Depends(get_db)):
 
 
 @app.get("/third-parties/{vendor_id}/blast-radius")
-def vendor_blast_radius(vendor_id: int, db: Session = Depends(get_db)):
-    assets = db.query(Asset).filter(Asset.status == "active").all()
-    techs = db.query(Technology).filter(Technology.status == "active").all()
-    findings = db.query(Finding).filter(Finding.status == "active").all()
-    apis = db.query(ApiEndpoint).filter(ApiEndpoint.status == "active").all()
-    tps = db.query(ThirdParty).all()
-    deps = db.query(Dependency).filter(Dependency.status == "active").all()
-    G, _ = build_attack_surface_graph("Demo Bank Ltd", assets, techs, findings, apis, tps, deps, [])
-    return compute_vendor_blast_radius(G, vendor_id, assets, findings)
-
-
-@app.get("/graph")
-def get_graph(scan_id: int | None = Query(default=None), db: Session = Depends(get_db)):
-    scans = db.query(Scan).filter(Scan.status == "completed").order_by(Scan.id.desc()).all()
-    sid = scan_id or (scans[0].id if scans else None)
+def vendor_blast_radius(
+    vendor_id: int,
+    scan_id: int | None = Query(default=None),
+    scan: int | None = Query(default=None),
+    db: Session = Depends(get_db),
+):
+    sid = _resolve_scan_param(scan_id, scan)
+    _validate_completed_scan(db, sid)
     assets = _active_at_scan(db.query(Asset), Asset, sid)
     techs = _active_at_scan(db.query(Technology), Technology, sid)
     findings = _active_at_scan(db.query(Finding), Finding, sid)
     apis = _active_at_scan(db.query(ApiEndpoint), ApiEndpoint, sid)
-    tps = db.query(ThirdParty).all()
     deps = _active_at_scan(db.query(Dependency), Dependency, sid)
-    paths = db.query(AttackPath).filter(AttackPath.scan_id == sid).all() if sid else []
+    tps, _ = _third_parties_at_scan(db, sid, deps)
+    org_name, _ = _scope_org_and_domains()
+    G, _ = build_attack_surface_graph(org_name, assets, techs, findings, apis, tps, deps, [])
+    res = compute_vendor_blast_radius(G, vendor_id, assets, findings)
+    res["scan_id"] = sid
+    return res
 
-    _, cy = build_attack_surface_graph("Demo Bank Ltd", assets, techs, findings, apis, tps, deps, paths)
+
+@app.get("/graph")
+def get_graph(
+    scan_id: int | None = Query(default=None),
+    scan: int | None = Query(default=None),
+    db: Session = Depends(get_db),
+):
+    requested_sid = _resolve_scan_param(scan_id, scan)
+    completed_scans = db.query(Scan).filter(Scan.status == "completed").order_by(Scan.id.desc()).all()
+    if requested_sid is not None:
+        target = _validate_completed_scan(db, requested_sid)
+        sid = target.id if target else None
+    else:
+        sid = completed_scans[0].id if completed_scans else None
+
+    assets = _active_at_scan(db.query(Asset), Asset, sid)
+    techs = _active_at_scan(db.query(Technology), Technology, sid)
+    findings = _active_at_scan(db.query(Finding), Finding, sid)
+    apis = _active_at_scan(db.query(ApiEndpoint), ApiEndpoint, sid)
+    deps = _active_at_scan(db.query(Dependency), Dependency, sid)
+    tps, tp_hist_avail = _third_parties_at_scan(db, sid, deps)
+    paths = db.query(AttackPath).filter(AttackPath.scan_id == sid).all() if sid else []
+    has_obs = bool(sid and db.query(EntityObservation.id).filter_by(scan_id=sid).first() is not None)
+    org_name, _ = _scope_org_and_domains()
+
+    _, cy = build_attack_surface_graph(org_name, assets, techs, findings, apis, tps, deps, paths)
     return {
+        "scan_id": sid,
+        "historical_data_available": has_obs,
+        "third_party_snapshot_available": tp_hist_avail,
         "graph": cy,
         "attack_paths": [
             {
@@ -755,20 +970,61 @@ def get_graph(scan_id: int | None = Query(default=None), db: Session = Depends(g
 
 
 @app.get("/evidence/{subject_type}/{subject_id}")
-def get_evidence(subject_type: str, subject_id: int, db: Session = Depends(get_db)):
-    rows = (
-        db.query(Evidence)
-        .filter(Evidence.subject_type == subject_type, Evidence.subject_id == subject_id)
-        .order_by(Evidence.id.desc())
-        .all()
-    )
+def get_evidence(
+    subject_type: str,
+    subject_id: int,
+    scan_id: int | None = Query(default=None),
+    scan: int | None = Query(default=None),
+    db: Session = Depends(get_db),
+):
+    sid = _resolve_scan_param(scan_id, scan)
+    _validate_completed_scan(db, sid)
+    q = db.query(Evidence).filter(Evidence.subject_type == subject_type, Evidence.subject_id == subject_id)
+    if sid is not None:
+        q = q.filter(Evidence.scan_id <= sid)
+    rows = q.order_by(Evidence.id.desc()).all()
     return [
         {
-            "id": e.id, "source": e.source, "method": e.method,
+            "id": e.id, "scan_id": e.scan_id, "source": e.source, "method": e.method,
             "weight": e.weight, "raw": e.raw, "observed_at": e.observed_at.isoformat(),
         }
         for e in rows
     ]
+
+
+@app.get("/board-brief")
+def get_board_brief(
+    scan_id: int | None = Query(default=None),
+    scan: int | None = Query(default=None),
+    include_llm: bool = Query(default=False),
+    db: Session = Depends(get_db),
+):
+    requested_sid = _resolve_scan_param(scan_id, scan)
+    completed_scans = db.query(Scan).filter(Scan.status == "completed").order_by(Scan.id.desc()).all()
+    if not completed_scans:
+        if requested_sid is not None:
+            _validate_completed_scan(db, requested_sid)
+        return {
+            "empty": True,
+            "message": "No completed scans available yet. Run a scan to generate an executive board brief.",
+            "regulatory_disclaimer": REGULATORY_DISCLAIMER,
+        }
+
+    if requested_sid is not None:
+        target_scan = _validate_completed_scan(db, requested_sid)
+    else:
+        target_scan = completed_scans[0]
+    assert target_scan is not None
+    is_historical = target_scan.id != completed_scans[0].id
+    org_name, _ = _scope_org_and_domains()
+    return build_board_brief(
+        db,
+        scan=target_scan,
+        is_historical=is_historical,
+        org_name=org_name,
+        settings=get_settings(),
+        include_llm=include_llm,
+    )
 
 
 @app.get("/bench")

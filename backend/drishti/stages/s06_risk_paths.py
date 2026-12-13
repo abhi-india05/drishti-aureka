@@ -1,6 +1,10 @@
 from drishti.core.models import (
     ApiEndpoint, Asset, AttackPath, CveRecord, Dependency, Finding, ThirdParty,
 )
+from drishti.engines.compliance import (
+    get_compliance_tags_for_kind,
+    load_compliance_config,
+)
 from drishti.engines.graph_risk import (
     compute_risk_score,
     generate_attack_paths,
@@ -11,7 +15,7 @@ from drishti.stages.context import ScanContext
 
 def run(ctx: ScanContext) -> dict:
     cj_cfg = load_yaml_safe(ctx.settings.cache_dir / "criticality_journeys.yaml")
-    comp_cfg = load_yaml_safe(ctx.settings.cache_dir / "compliance.yaml").get("mappings", {})
+    comp_cfg = load_compliance_config(ctx.settings.cache_dir)
     j_imp = cj_cfg.get("journey_importance", {})
 
     assets = ctx.db.query(Asset).filter(Asset.status == "active").all()
@@ -48,7 +52,8 @@ def run(ctx: ScanContext) -> dict:
         f.risk_score = risk
         f.severity = band
         f.risk_breakdown = breakdown
-        f.compliance_tags = comp_cfg.get(f.kind, [])
+        # Regulatory theme tags are thematic metadata only and never modify risk_score
+        f.compliance_tags = get_compliance_tags_for_kind(f.kind, comp_cfg)
         total_risk += risk
 
     # Generate supply-chain & exposure attack paths (AP-1 .. AP-6)

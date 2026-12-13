@@ -1,5 +1,5 @@
 import React from "react";
-import { AlertTriangle, Layers, ShieldAlert, GitCompare, Wrench } from "lucide-react";
+import { AlertTriangle, ShieldAlert, GitCompare, Wrench, Scale } from "lucide-react";
 import { SeverityBadge, ConfidenceBadge } from "../components/Badges";
 import { EvidenceTarget } from "../components/EvidenceDrawer";
 
@@ -26,6 +26,12 @@ export function OverviewPage({
 
   return (
     <div className="space-y-6">
+      {data.historical_data_available === false && (
+        <div role="alert" className="p-3 rounded-lg bg-amber-950/40 border border-amber-500/40 text-xs text-amber-200">
+          Historical snapshot observations are unavailable for Scan #{data.scan_id}. Current active data is intentionally not substituted.
+        </div>
+      )}
+
       {/* KPI Grid */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
         <div className="p-4 rounded-xl bg-slate-900 border border-slate-800">
@@ -159,6 +165,44 @@ export function OverviewPage({
           )}
         </div>
       </div>
+
+
+      {/* Regulatory Lens Summary (I-8) */}
+      {data.regulatory_summary && (
+        <div data-testid="regulatory-lens-card" className="p-5 rounded-xl bg-slate-900 border border-slate-800 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="font-semibold flex items-center gap-2 text-sm">
+              <Scale className="w-4 h-4 text-cyan-400" /> Regulatory Lens — Banking Security Themes
+            </h3>
+            <span className="text-[11px] font-mono text-slate-400">
+              Mapping config v{data.regulatory_summary.config_version || "1.1.0"} · {data.regulatory_summary.unmapped_actionable_findings ?? 0} unmapped finding(s)
+            </span>
+          </div>
+
+          {(data.regulatory_summary.themes || []).length === 0 ? (
+            <p className="text-xs text-slate-400">No actionable findings mapped to regulatory themes in this scan.</p>
+          ) : (
+            <div className="grid md:grid-cols-2 gap-3">
+              {data.regulatory_summary.themes.map((t: any, idx: number) => (
+                <div key={`${t.framework}-${t.theme}-${idx}`} className="p-3 rounded-lg bg-slate-950 border border-slate-800 space-y-1 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-cyan-300">{t.document || t.framework}</span>
+                    <span className="font-mono text-amber-300 shrink-0">
+                      {t.finding_count} finding(s) · {t.critical_high_count} Crit/High
+                    </span>
+                  </div>
+                  <p className="text-slate-200 font-medium">{t.theme}</p>
+                  {t.reason && <p className="text-[11px] text-slate-400">{t.reason}</p>}
+                </div>
+              ))}
+            </div>
+          )}
+
+          <p data-testid="regulatory-disclaimer" className="text-[11px] text-amber-200/90 bg-amber-950/30 border border-amber-500/30 rounded p-2.5">
+            {data.regulatory_summary.disclaimer || data.regulatory_disclaimer}
+          </p>
+        </div>
+      )}
 
       {/* Fix-First Remediation Ranking */}
       <div className="p-5 rounded-xl bg-slate-900 border border-slate-800 space-y-3">

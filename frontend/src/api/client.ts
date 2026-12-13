@@ -32,16 +32,26 @@ export interface FeedbackSubmitPayload {
 }
 
 export const api = {
-  listScans: () => req<any[]>("/scans"),
+  listScans: (opts?: { status?: string; order?: "asc" | "desc" }) => {
+    const qs = new URLSearchParams();
+    if (opts?.status) qs.set("status", opts.status);
+    if (opts?.order) qs.set("order", opts.order);
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return req<any[]>(`/scans${suffix}`);
+  },
   triggerScan: (mode: string = "lab", fixtureExtraForgotten = false) =>
     req<any>("/scans", {
       method: "POST",
       body: JSON.stringify({ mode, fixture_extra_forgotten: fixtureExtraForgotten })
     }),
   getOverview: (scanId?: number) =>
-    req<any>(scanId ? `/overview?scan_id=${scanId}` : "/overview"),
+    req<any>(scanId !== undefined ? `/overview?scan_id=${scanId}` : "/overview"),
   getAssets: (scanId?: number) =>
-    req<any[]>(scanId ? `/assets?scan_id=${scanId}` : "/assets"),
+    req<any[]>(scanId !== undefined ? `/assets?scan_id=${scanId}` : "/assets"),
+  getInfrastructure: (scanId?: number) =>
+    req<any[]>(scanId !== undefined ? `/infrastructure?scan_id=${scanId}` : "/infrastructure"),
+  getTechnologies: (scanId?: number) =>
+    req<any[]>(scanId !== undefined ? `/technologies?scan_id=${scanId}` : "/technologies"),
   submitFeedback: (payload: FeedbackSubmitPayload) =>
     req<any>("/feedback", {
       method: "POST",
@@ -78,7 +88,10 @@ export const api = {
   retrainAttribution: (payload: { reviewer?: string; min_feedback_samples?: number } = {}) =>
     req<any>("/models/attribution/retrain", {
       method: "POST",
-      body: JSON.stringify({ reviewer: payload.reviewer || "analyst", ...(payload.min_feedback_samples ? { min_feedback_samples: payload.min_feedback_samples } : {}) })
+      body: JSON.stringify({
+        reviewer: payload.reviewer || "analyst",
+        ...(payload.min_feedback_samples ? { min_feedback_samples: payload.min_feedback_samples } : {})
+      })
     }),
   getApis: (
     scanId?: number,
@@ -110,14 +123,30 @@ export const api = {
     return req<any[]>(`/changes${suffix}`);
   },
   getVulnerabilities: (scanId?: number) =>
-    req<any[]>(scanId ? `/vulnerabilities?scan_id=${scanId}` : "/vulnerabilities"),
-  getThirdParties: () => req<any[]>("/third-parties"),
-  getBlastRadius: (vendorId: number) =>
-    req<any>(`/third-parties/${vendorId}/blast-radius`),
+    req<any[]>(scanId !== undefined ? `/vulnerabilities?scan_id=${scanId}` : "/vulnerabilities"),
+  getThirdParties: (scanId?: number) =>
+    req<any[]>(scanId !== undefined ? `/third-parties?scan_id=${scanId}` : "/third-parties"),
+  getBlastRadius: (vendorId: number, scanId?: number) =>
+    req<any>(
+      scanId !== undefined
+        ? `/third-parties/${vendorId}/blast-radius?scan_id=${scanId}`
+        : `/third-parties/${vendorId}/blast-radius`
+    ),
   getGraph: (scanId?: number) =>
-    req<any>(scanId ? `/graph?scan_id=${scanId}` : "/graph"),
-  getEvidence: (subjectType: string, subjectId: number) =>
-    req<any[]>(`/evidence/${subjectType}/${subjectId}`),
+    req<any>(scanId !== undefined ? `/graph?scan_id=${scanId}` : "/graph"),
+  getEvidence: (subjectType: string, subjectId: number, scanId?: number) =>
+    req<any[]>(
+      scanId !== undefined
+        ? `/evidence/${subjectType}/${subjectId}?scan_id=${scanId}`
+        : `/evidence/${subjectType}/${subjectId}`
+    ),
+  getBoardBrief: (scanId?: number, includeLlm = false) => {
+    const qs = new URLSearchParams();
+    if (scanId !== undefined) qs.set("scan_id", String(scanId));
+    if (includeLlm) qs.set("include_llm", "true");
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return req<any>(`/board-brief${suffix}`);
+  },
   getBench: () => req<any>("/bench"),
   getAudit: () => req<any>("/audit")
 };

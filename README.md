@@ -2,75 +2,74 @@
 
 Built for the **AU Small Finance Bank Hackathon (Use Case 4)**.
 
-Drishti continuously discovers, attributes, classifies, monitors, and risk-prioritises an organisation's internet-facing ecosystem—answering: **what is exposed, what we depend on, what is vulnerable, what changed, and where the greatest risk sits.**
+Drishti continuously discovers, attributes, classifies, monitors, and risk-prioritises an organisation's external attack surface and third-party supply chain—answering **what is exposed, what we depend on, what is vulnerable, what changed, and where the greatest risk sits.**
 
-## Key Architectural Highlights
-- **Strictly Authorised & Audited**: Every collector passes an HMAC-SHA256 signed `scope.yaml` guard (`ScopeGuard.require()`) and writes to a tamper-evident SHA-256 hash-chained `AuditLog`.
-- **Deterministic Core, LLM at the Edges**: Detection, CPE normalisation, Ubuntu backport version checks, CVE verdicts, and risk scoring are deterministic, explainable Python code; optional LLMs (Ollama / Groq / Gemini OpenAI-compatible) enrich rationales and narratives with SQLite caching and zero-latency offline fallbacks.
-- **Ubuntu OpenSSH Backport-Aware CVE Funnel**: Parses `OpenSSH_8.9p1 Ubuntu-3ubuntu0.10`, checks Ubuntu Security Tracker data, and suppresses false positives (`Not applicable`) while retaining 100% of truly exploitable CISA KEV vulnerabilities.
-- **Explainable ML Shadow-Asset Attribution**: Logistic Regression trained on synthetic lab candidates + decoys (with feature dropout & TF-IDF similarity) surfaces shadow assets with exact per-feature contributions (`coef_i * x_i`) and analyst Confirm/Reject feedback.
-- **Supply Chain Attack Paths & Vendor Blast Radius**: Maps third-party scripts (including missing SRI), CSP, CNAME/dangling DNS, MX, and SPF records into a NetworkX/Cytoscape attack surface graph tracing `Vendor -> Asset -> Banking Journey`.
-- **Drishti Bench**: Evaluates `M1–M13` against `lab/ground_truth.yaml`; product and version accuracy are separate, change-feed coverage is measured, and scan-time results are only applicable to real lab scans. Attribution ECE is reported separately; CVE-verdict calibration remains a known gap.
+## Key Capabilities (P0 + P1 Complete)
 
-## Quickstart (Docker 5-Container Lab + React Dashboard)
+### Security & Safety Foundations (P0)
+- **Signed Scope Manifest & Scoped Network Transport**: Every collector and optional LLM call routes through `ScopeGuard` (`HMAC-SHA256` signed `scope.yaml`) and `core/scoped_http.py` (URL-derived `Host` header, CRLF rejection, single-resolution DNS pinning, peer IP verification, redirect denial, TLS verification, and response size caps).
+- **Tamper-Evident Audit Chain & SQLite Reliability**: SHA-256 hash-chained `audit_log` (`verify_audit_chain()`), SQLite WAL mode with `PRAGMA foreign_keys=ON` and `busy_timeout=30000`, Docker named-volume persistence (`drishti_db`), startup interrupted-scan recovery (`core/recovery.py`), and transactional, checksum-verified database migrations (`core/migrations.py`, `db-migrate`).
+- **Backport-Aware CVE Judge**: Parses distro package revisions (e.g., `OpenSSH_8.9p1 Ubuntu-3ubuntu0.10`), checks Ubuntu Security Tracker data, and suppresses patched backports (`Not applicable`) while retaining true CISA KEV / high-EPSS vulnerabilities.
+- **Drishti Bench**: Evaluates `M1–M13` against `lab/ground_truth.yaml` with grouped cross-validation (`StratifiedGroupKFold`) and calibration reporting.
 
-### 1. Boot the Self-Hosted Demo Bank Lab & API
+### P1 Intelligence & Executive Features
+- **Analyst-in-the-Loop Attribution Feedback & Retraining (`FR-1.9`, `I-7`)**: Confirm, reject, or mark uncertain shadow-asset attributions with corrected labels, reasons, and notes; raw `pending_review` feedback is approved via `PATCH /feedback/{id}/review`, audited in `audit_log`, and retrained via `POST /models/attribution/retrain` with JSON-only model versioning and PRD `M2`/`M11` promotion gates.
+- **Sortable & Filterable API Risk View (`FR-2.6`)**: Allow-listed `GET /apis` sorting (`risk_score`, `auth_type`, `env`, `api_type`, `documented`, `confidence`) with stable deterministic tie-breaking, filters, and environment-aware risk scoring.
+- **Technology Version-Change Detection (`FR-3.5`)**: Compares immutable `EntityObservation` snapshots across consecutive completed scans, classifying upgrades, downgrades, and Ubuntu/Debian patch revisions with CVE added/removed deltas and `GET /changes`.
+- **Static JS Library Fingerprinting & Offline OSV Matching (`FR-4.7`)**: Detects `jquery`, `lodash`, `bootstrap`, `angular`, `moment`, `dompurify`, and `handlebars` via URL patterns, static comment banners (`<= 16 KB`), and SHA-256 hashes (in-scope fetches capped at `256 KB`; out-of-scope CDNs are URL-only; **zero JavaScript execution**) matched against offline `data/cache/osv_js_seed.json`.
+- **Historical Time-Travel Inventory & Attack Graph (`FR-5.6`, `I-6`)**: Chronological completed-scan navigation (`?scan_id=K` or `?scan=K`) reconstructing Overview, Assets, Infrastructure, APIs, Technologies, Vulnerabilities, Third Parties, Blast Radius, Attack Surface Graph, and Evidence strictly from immutable scan observations.
+- **Regulatory Lens (`I-8`)**: Deterministic, versioned thematic mappings in `data/cache/compliance.yaml` across **RBI Cyber Security Framework for Banks**, **RBI Master Directions on IT Governance**, **RBI Master Directions on Outsourcing of IT Services**, **CERT-In Directions**, and **PCI DSS**—explicitly framed as indicative themes, never legal advice or compliance certification.
+- **One-Page Printable Executive Board Brief (`FR-6.7`)**: Deterministic, offline-first executive brief (`GET /board-brief`) generated strictly from persisted scan data with a single-page `@media print` stylesheet.
+
+## Scope, Safety & Synthetic-Data Disclosures
+
+- **Authorised Targets Only**: Drishti refuses out-of-scope targets and disallowed techniques in code before opening sockets. Never scan real banking infrastructure without written authorisation.
+- **Synthetic Data Disclosure**: The bundled Docker lab (`demobank.test` on `172.28.0.0/24`) and attribution ML training sets are synthetic demonstrations of methodology, not claims of real-world banking estate accuracy.
+- **Regulatory Disclaimer**: Regulatory mappings are indicative thematic associations, not legal advice, compliance certification, or a determination of regulatory compliance. Verify applicable requirements against authoritative source documents.
+- **Known Local Prototype Limitation**: The local FastAPI server does not enforce user authentication/RBAC and uses permissive CORS (`*`) for localhost development; do not expose port `8000` publicly without adding authentication and origin restrictions.
+
+## Quickstart (16 GB Laptop / Docker Compose)
+
+### 1. Configure Secret, Scope & Lab Certificates
 ```bash
-# Create a unique per-installation signing secret (do not commit .env).
-printf 'SCOPE_SECRET=%s\nLLM_PROVIDER=none\n' "$(python -c 'import secrets; print(secrets.token_urlsafe(48))')" > .env
+printf 'SCOPE_SECRET=%s
+LLM_PROVIDER=none
+' "$(python -c 'import secrets; print(secrets.token_urlsafe(48))')" > .env
+cp scope.lab.example.yaml scope.yaml
+bash lab/nginx/generate_certs.sh
 docker compose up -d --build
-# Sign the scope manifest using that secret before the first scan.
 docker compose exec drishti-api python -m drishti.cli scope-sign
 ```
-The self-hosted lab (`demobank.test` on isolated bridge `172.28.0.0/24`) boots `coredns`, `edge-nginx`, `legacy-apache` (`httpd:2.4.49`), `ssh-ubuntu` (Ubuntu 22.04 OpenSSH), `mock-services` (REST/GraphQL/SOAP/CT/RDAP/CDN), and `drishti-api` on `http://127.0.0.1:8000`.
 
-The Docker deployment stores SQLite in the Docker-managed `drishti_db` volume; reference caches remain in `./data/cache`. To make a consistent online backup, run:
+### 2. Run Scans, Benchmarks & Checks
 ```bash
-docker compose exec -T drishti-api python -c "import sqlite3; src=sqlite3.connect('/var/lib/drishti/drishti.db'); dst=sqlite3.connect('/cache/drishti-backup.sqlite3'); src.backup(dst); dst.close(); src.close()"
-```
-Keep the backup outside the database volume. To restore, stop the API, use a one-off container to restore it through SQLite's backup API, and restart the API:
-```bash
-docker compose stop drishti-api
-docker compose run --rm --no-deps --entrypoint python drishti-api -c "import sqlite3; src=sqlite3.connect('file:/cache/drishti-backup.sqlite3?mode=ro', uri=True); dst=sqlite3.connect('/var/lib/drishti/drishti.db'); src.backup(dst); dst.close(); src.close()"
-docker compose up -d drishti-api
-```
-Do not copy only the main database file from a live WAL database with filesystem tools.
-
-### 2. Run a Scan & Benchmark
-```bash
-# Run full lab scan
+docker compose exec drishti-api python -m drishti.cli db-migrate
 docker compose exec drishti-api python -m drishti.cli scan --mode lab
-
-# Compute Drishti Bench scorecard (M1 - M13)
 docker compose exec drishti-api python -m drishti.cli bench
-
-# Verify tamper-evident audit log chain
 docker compose exec drishti-api python -m drishti.cli audit-verify
 ```
 
-### 3. Launch the 5-Screen React Frontend
+### 3. Launch React Dashboard (`http://localhost:5173`)
 ```bash
 cd frontend
-npm install
+npm ci
 npm run dev
 ```
-Open **http://localhost:5173** in your browser.
 
-### 4. Live Continuous Monitoring Diff Demo (Scan 1 vs Scan 2)
+### 4. Demo Workflow (7-Minute Walkthrough)
+1. **Overview & Regulatory Lens**: Review External Risk Score, Backport-Aware CVE Funnel, Regulatory Theme Summary, and Fix-First ranking.
+2. **Shadow Assets & Feedback Loop**: Inspect `kyc-partner.demobank.test`, review top-3 Logistic Regression features, submit feedback, approve it, and view retraining readiness/version history.
+3. **API Risk View & Infrastructure**: Sort APIs by `risk_score`, `auth_type`, or `env`; inspect undocumented `/internal/export` and Infrastructure/TLS inventory.
+4. **Vulnerabilities & JS/OSV**: Contrast suppressed Ubuntu OpenSSH backports against applicable CISA KEV Apache findings and OSV-enriched jQuery findings.
+5. **Attack Surface Graph & Blast Radius**: Inspect red attack paths (`AP-1`–`AP-6`) and vendor blast radius.
+6. **Continuous Monitoring & Time-Travel**: Run `make diff-demo` to introduce `uat-forgotten.demobank.test`, view the Change Feed, then step backward to the prior scan using the chronological Time-Travel bar.
+7. **Board Brief & Drishti Bench**: Open Tab `6. Board Brief` and click **Print / Save One-Page PDF**; verify `M1–M13` and tamper-evident `audit_log` on Tab `5`.
+
+## Running Automated Tests
 ```bash
-make diff-demo
-```
-This adds `uat-forgotten.demobank.test` to CoreDNS, starts the `forgotten-uat` container, rescans, and surfaces the newly exposed non-production asset + risk delta in the Change Feed and Time-Travel selector.
+# Backend
+cd backend && PYTHONPATH=. python -m pytest tests -v
 
-### 5. Passive-Live Mode (Authorised External Domains Only)
-To assess a real domain you own or have written authorisation for:
-1. Copy `scope.passive.example.yaml` to `scope.yaml` with `techniques: [passive]` only.
-2. Sign it: `python -m drishti.cli scope-sign`.
-3. Run: `python -m drishti.cli scan --mode passive_live`.
-
-## Running Tests Locally
-```bash
-cd backend
-pip install -r requirements.txt
-PYTHONPATH=. pytest -v
+# Frontend
+cd frontend && npm test && npm run build && npm audit
 ```

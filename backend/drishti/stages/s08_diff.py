@@ -94,23 +94,38 @@ def run(ctx: ScanContext) -> list[dict]:
         for a in ctx.db.query(Asset).filter(Asset.status == "active").all():
             cur_assets[a.id] = {"fqdn": a.fqdn, "env": a.env, "ip": a.ip, "is_shadow": a.is_shadow, "first_seen_scan": a.first_seen_scan}
 
-    # 1. Newly discovered assets
-    for a in ctx.db.query(Asset).filter(Asset.first_seen_scan == ctx.scan_id).all():
+    # 1. Newly discovered or reappeared assets (comparing immutable observations across consecutive scans)
+    prev_asset_fqdns = {str(s.get("fqdn") or "").lower() for s in prev_assets.values() if s.get("fqdn")}
+    for aid, snap in cur_assets.items():
+        fqdn = str(snap.get("fqdn") or "")
+        if not fqdn:
+            continue
+        is_first_ever = snap.get("first_seen_scan") == ctx.scan_id
+        is_reappeared = bool(prev_asset_fqdns) and fqdn.lower() not in prev_asset_fqdns and not is_first_ever
+        if not (is_first_ever or is_reappeared):
+            continue
         a_risk = round(
-            sum(f.risk_score for f in ctx.db.query(Finding).filter(Finding.asset_id == a.id, Finding.verdict.in_(["Applicable", "Likely"])).all()),
+            sum(
+                float(f.get("risk_score") or 0.0)
+                for f in cur_findings.values()
+                if f.get("asset_id") == aid and f.get("verdict") in ("Applicable", "Likely")
+            ),
             1,
         )
-        sig = "Critical" if (a.is_shadow or a.env != "Production" or a_risk >= 50) else "Medium"
+        env = snap.get("env", "Unknown")
+        is_shadow = bool(snap.get("is_shadow", False))
+        sig = "Critical" if (is_shadow or env != "Production" or a_risk >= 50) else "Medium"
+        ev_type = "NEW" if is_first_ever else "REAPPEARED"
         if _record_change_once(
             ctx,
             entity_type="asset",
-            entity_key=a.fqdn,
-            event_type="NEW",
-            diff={"env": a.env, "ip": a.ip, "is_shadow": a.is_shadow, "observed_at": observed_at},
+            entity_key=fqdn,
+            event_type=ev_type,
+            diff={"env": env, "ip": snap.get("ip"), "is_shadow": is_shadow, "observed_at": observed_at},
             risk_delta=a_risk,
             significance=sig,
         ):
-            events.append({"entity": a.fqdn, "event": "NEW", "risk_delta": a_risk})
+            events.append({"entity": fqdn, "event": ev_type, "risk_delta": a_risk})
 
     # 2. Disappeared assets
     for a in ctx.db.query(Asset).filter(Asset.status == "gone", Asset.last_seen_scan == prev_scan.id).all():
