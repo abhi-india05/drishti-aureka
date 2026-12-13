@@ -1,9 +1,9 @@
 from collections.abc import Generator
-from pathlib import Path
 from functools import lru_cache
+from pathlib import Path
+from sqlalchemy import create_engine, event, inspect as sa_inspect
 from sqlalchemy.engine import make_url
-from sqlalchemy import create_engine, event
-from sqlalchemy.orm import sessionmaker, Session
+from sqlalchemy.orm import Session, sessionmaker
 from drishti.core.config import get_settings
 from drishti.core.migrations import run_migrations_for_engine
 from drishti.core.models import Base
@@ -34,12 +34,23 @@ def build_engine(db_url: str | None = None, *, apply_migrations: bool = True):
             if parsed_url.database != ":memory:" and journal_mode.lower() != "wal":
                 raise RuntimeError(f"SQLite WAL mode unavailable (got {journal_mode!r}).")
 
-    Base.metadata.create_all(engine)
-    # ``apply_migrations=False`` lets tooling (CLI ``db-migrate``) run the
-    # migration runner itself so it can report exactly what it applied and
-    # create a pre-migration backup. It must never be used by the API.
-    if is_sqlite and apply_migrations:
-        run_migrations_for_engine(engine, create_backup=True)
+        existing_tables = set(sa_inspect(engine).get_table_names())
+        is_existing_db = bool(existing_tables & {"scans", "audit_log", "assets", "schema_migrations"})
+
+        if is_existing_db:
+            # Existing P0/P1 database: run versioned migrations (with pre-migration online backup)
+            # BEFORE any create_all() call so schema changes never bypass backups.
+            if apply_migrations:
+                run_migrations_for_engine(engine, create_backup=True)
+                Base.metadata.create_all(engine)
+        else:
+            # Fresh empty database: bootstrap base schema, then record migrations.
+            Base.metadata.create_all(engine)
+            if apply_migrations:
+                run_migrations_for_engine(engine, create_backup=False)
+    else:
+        Base.metadata.create_all(engine)
+
     return engine
 
 

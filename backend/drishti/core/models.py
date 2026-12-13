@@ -50,6 +50,7 @@ class Asset(Base):
     in_inventory: Mapped[bool] = mapped_column(Boolean, default=False)
     attribution_score: Mapped[float] = mapped_column(Float, default=0.0)
     attribution_expl: Mapped[list] = mapped_column(JSON, default=list)
+    attribution_model_version: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     is_shadow: Mapped[bool] = mapped_column(Boolean, default=False)
     analyst_label: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
     env: Mapped[str] = mapped_column(String(32), default="Unknown")
@@ -220,34 +221,48 @@ class LlmCache(Base):
 
 
 class AnalystFeedback(Base):
-    """Audited analyst confirm/reject decisions with frozen feature snapshot for leakage-free retraining."""
+    """Audited analyst feedback preserving original prediction, decision, correction, and review lifecycle."""
     __tablename__ = "analyst_feedback"
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     subject_type: Mapped[str] = mapped_column(String(32), default="asset", index=True)
     subject_id: Mapped[int] = mapped_column(Integer, index=True)
     entity_key: Mapped[str] = mapped_column(String(255))
-    label: Mapped[str] = mapped_column(String(32))  # confirmed | rejected
+    original_prediction: Mapped[str] = mapped_column(String(64), default="")
+    original_confidence: Mapped[float] = mapped_column(Float, default=0.0)
+    model_version_at_prediction: Mapped[str] = mapped_column(String(64), default="")
+    label: Mapped[str] = mapped_column(String(32), index=True)  # confirmed | rejected | uncertain
+    corrected_label: Mapped[str] = mapped_column(String(128), default="")
+    reason: Mapped[str] = mapped_column(Text, default="")
     note: Mapped[str] = mapped_column(Text, default="")
     reviewer: Mapped[str] = mapped_column(String(64), default="analyst")
-    status: Mapped[str] = mapped_column(String(32), default="approved", index=True)  # approved | superseded
+    status: Mapped[str] = mapped_column(String(32), default="pending_review", index=True)  # pending_review | approved | rejected_review | superseded
     scan_id: Mapped[Optional[int]] = mapped_column(ForeignKey("scans.id"), nullable=True)
+    finding_id: Mapped[Optional[int]] = mapped_column(ForeignKey("findings.id"), nullable=True)
+    observation_id: Mapped[Optional[int]] = mapped_column(ForeignKey("entity_observations.id"), nullable=True)
     feature_snapshot: Mapped[list] = mapped_column(JSON, default=list)
     audit_log_id: Mapped[Optional[int]] = mapped_column(ForeignKey("audit_log.id"), nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    reviewed_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    reviewed_by: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
 
 
 class AttributionModelVersion(Base):
-    """Versioned, JSON-serialised attribution models (no pickle) with full training provenance."""
+    """Versioned, JSON-serialised attribution models (no pickle) with dataset version & promotion gate."""
     __tablename__ = "attribution_models"
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     version_tag: Mapped[str] = mapped_column(String(64), unique=True)
     trained_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    dataset_version: Mapped[str] = mapped_column(String(64), default="")
     base_synthetic_count: Mapped[int] = mapped_column(Integer, default=0)
     feedback_row_count: Mapped[int] = mapped_column(Integer, default=0)
     feedback_ids: Mapped[list] = mapped_column(JSON, default=list)
     cv_strategy: Mapped[str] = mapped_column(String(64), default="StratifiedGroupKFold")
+    training_params: Mapped[dict] = mapped_column(JSON, default=dict)
     metrics: Mapped[dict] = mapped_column(JSON, default=dict)
+    baseline_metrics: Mapped[dict] = mapped_column(JSON, default=dict)
     threshold: Mapped[float] = mapped_column(Float, default=0.65)
     artifact_json: Mapped[dict] = mapped_column(JSON, default=dict)
+    promotion_status: Mapped[str] = mapped_column(String(32), default="promoted", index=True)  # promoted | rejected
+    rejection_reason: Mapped[str] = mapped_column(Text, default="")
     is_active: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
     audit_log_id: Mapped[Optional[int]] = mapped_column(ForeignKey("audit_log.id"), nullable=True)

@@ -6,9 +6,29 @@ async function req<T>(path: string, opts?: RequestInit): Promise<T> {
     ...opts
   });
   if (!res.ok) {
-    throw new Error(`API ${res.status}: ${await res.text()}`);
+    let detail = await res.text();
+    try {
+      const parsed = JSON.parse(detail);
+      if (parsed?.detail) detail = String(parsed.detail);
+    } catch {
+      // keep raw text
+    }
+    throw new Error(detail || `API error ${res.status}`);
   }
   return res.json();
+}
+
+export interface FeedbackSubmitPayload {
+  asset_id: number;
+  label: "confirmed" | "rejected" | "uncertain";
+  corrected_label?: string;
+  reason?: string;
+  note?: string;
+  reviewer?: string;
+  status?: "pending_review" | "approved";
+  scan_id?: number;
+  finding_id?: number;
+  observation_id?: number;
 }
 
 export const api = {
@@ -22,10 +42,43 @@ export const api = {
     req<any>(scanId ? `/overview?scan_id=${scanId}` : "/overview"),
   getAssets: (scanId?: number) =>
     req<any[]>(scanId ? `/assets?scan_id=${scanId}` : "/assets"),
-  submitFeedback: (assetId: number, label: "confirmed" | "rejected") =>
+  submitFeedback: (payload: FeedbackSubmitPayload) =>
     req<any>("/feedback", {
       method: "POST",
-      body: JSON.stringify({ asset_id: assetId, label })
+      body: JSON.stringify(payload)
+    }),
+  reviewFeedback: (
+    feedbackId: number,
+    status: "approved" | "rejected_review",
+    reviewer: string = "lead-analyst",
+    note: string = ""
+  ) =>
+    req<any>(`/feedback/${feedbackId}/review`, {
+      method: "PATCH",
+      body: JSON.stringify({ status, reviewer, note })
+    }),
+  getFeedback: (params?: {
+    asset_id?: number;
+    decision?: string;
+    status?: string;
+    limit?: number;
+    offset?: number;
+  }) => {
+    const qs = new URLSearchParams();
+    if (params?.asset_id !== undefined) qs.set("asset_id", String(params.asset_id));
+    if (params?.decision) qs.set("decision", params.decision);
+    if (params?.status) qs.set("status", params.status);
+    if (params?.limit !== undefined) qs.set("limit", String(params.limit));
+    if (params?.offset !== undefined) qs.set("offset", String(params.offset));
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return req<{ items: any[]; total: number; limit: number; offset: number }>(`/feedback${suffix}`);
+  },
+  getAssetFeedback: (assetId: number) => req<any>(`/assets/${assetId}/feedback`),
+  getAttributionModels: () => req<any>("/models/attribution"),
+  retrainAttribution: (payload: { reviewer?: string; min_feedback_samples?: number } = {}) =>
+    req<any>("/models/attribution/retrain", {
+      method: "POST",
+      body: JSON.stringify({ reviewer: payload.reviewer || "analyst", ...(payload.min_feedback_samples ? { min_feedback_samples: payload.min_feedback_samples } : {}) })
     }),
   getApis: (scanId?: number) =>
     req<any[]>(scanId ? `/apis?scan_id=${scanId}` : "/apis"),

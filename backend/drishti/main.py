@@ -1,21 +1,36 @@
 from collections import defaultdict
+from datetime import datetime, timezone
+from typing import Literal
+import yaml
 from fastapi import Depends, FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 from drishti.bench.evaluate import run_benchmark
+from drishti.core.audit_helper import append_audit_event
 from drishti.core.config import get_settings
 from drishti.core.db import get_db
 from drishti.core.models import (
-    ApiEndpoint, Asset, AttackPath, AuditLog, ChangeEvent, CveRecord,
-    Dependency, EntityObservation, Evidence, Finding, Scan, Technology, ThirdParty,
+    AnalystFeedback, ApiEndpoint, Asset, AttackPath, AttributionModelVersion,
+    AuditLog, ChangeEvent, CveRecord, Dependency, EntityObservation, Evidence,
+    Finding, Scan, Technology, ThirdParty,
 )
 from drishti.core.scope_guard import verify_audit_chain
+from drishti.engines.attribution import PRD_MAX_CALIBRATION_ECE, PRD_MIN_ATTRIBUTION_F1
 from drishti.engines.graph_risk import build_attack_surface_graph, compute_vendor_blast_radius
+from drishti.engines.model_registry import (
+    DEFAULT_MIN_FEEDBACK_FOR_RETRAIN,
+    RetrainingUnavailableError,
+    compute_asset_feature_vectors,
+    get_retraining_readiness,
+    list_attribution_models,
+    retrain_and_persist_attribution_model,
+)
 from drishti.stages.orchestrator import run_full_scan
 
 app = FastAPI(title="Drishti EASM & Supply Chain Intelligence API", version="1.0.0")
 
+# NOTE (P0 known limitation preserved): Local-only prototype API without user auth/CORS lock.
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -31,7 +46,28 @@ class ScanRequest(BaseModel):
 
 class FeedbackRequest(BaseModel):
     asset_id: int
-    label: str  # "confirmed" | "rejected"
+    label: Literal["confirmed", "rejected", "uncertain"]
+    corrected_label: str = Field(default="", max_length=128)
+    reason: str = Field(default="", max_length=300)
+    note: str = Field(default="", max_length=500)
+    reviewer: str = Field(default="analyst", max_length=64)
+    status: Literal["pending_review", "approved"] = "pending_review"
+    scan_id: int | None = None
+    finding_id: int | None = None
+    observation_id: int | None = None
+
+
+class FeedbackReviewRequest(BaseModel):
+    status: Literal["approved", "rejected_review"]
+    reviewer: str = Field(default="lead-analyst", max_length=64)
+    note: str = Field(default="", max_length=300)
+
+
+class RetrainRequest(BaseModel):
+    reviewer: str = Field(default="analyst", max_length=64)
+    min_feedback_samples: int = Field(default=DEFAULT_MIN_FEEDBACK_FOR_RETRAIN, ge=1, le=100)
+    min_f1: float = Field(default=PRD_MIN_ATTRIBUTION_F1, ge=0.0, le=1.0)
+    max_ece: float = Field(default=PRD_MAX_CALIBRATION_ECE, ge=0.0, le=1.0)
 
 
 def _active_at_scan(query, model, scan_id: int | None):
@@ -52,9 +88,70 @@ def _active_at_scan(query, model, scan_id: int | None):
         )
         .all()
     )
-    # Transient mapped objects preserve the existing response/graph code while
-    # ensuring old scan selections do not display today's mutable ORM values.
     return [model(id=o.entity_id, **(o.snapshot or {})) for o in observations]
+
+
+def _scope_org_and_domains() -> tuple[str, list[str]]:
+    cfg = get_settings()
+    if cfg.scope_file.exists():
+        try:
+            data = yaml.safe_load(cfg.scope_file.read_text(encoding="utf-8")) or {}
+            org = str(data.get("org") or "Demo Bank Ltd")
+            domains = [str(d).lower().lstrip(".") for d in data.get("domains", []) if d]
+            if domains:
+                return org, domains
+        except Exception:
+            pass
+    return "Demo Bank Ltd", ["demobank.test"]
+
+
+def _serialize_feedback(r: AnalystFeedback) -> dict:
+    return {
+        "id": r.id,
+        "feedback_id": r.id,
+        "subject_type": r.subject_type,
+        "subject_id": r.subject_id,
+        "asset_id": r.subject_id,
+        "entity_key": r.entity_key,
+        "fqdn": r.entity_key,
+        "original_prediction": r.original_prediction or "",
+        "original_confidence": round(float(r.original_confidence or 0.0), 4),
+        "model_version_at_prediction": r.model_version_at_prediction or "",
+        "label": r.label,
+        "analyst_label": r.label,
+        "corrected_label": r.corrected_label or "",
+        "reason": r.reason or "",
+        "note": r.note or "",
+        "reviewer": r.reviewer,
+        "status": r.status,
+        "scan_id": r.scan_id,
+        "finding_id": r.finding_id,
+        "observation_id": r.observation_id,
+        "audit_log_id": r.audit_log_id,
+        "reviewed_by": r.reviewed_by,
+        "reviewed_at": r.reviewed_at.isoformat() if r.reviewed_at else None,
+        "created_at": r.created_at.isoformat() if r.created_at else None,
+    }
+
+
+def _apply_approved_feedback_to_asset(db: Session, asset: Asset, label: str) -> None:
+    asset.analyst_label = label
+    if label == "confirmed":
+        asset.in_inventory = True
+        asset.is_shadow = False
+        db.query(Finding).filter(
+            Finding.asset_id == asset.id,
+            Finding.kind == "shadow_asset",
+            Finding.status == "active",
+        ).update({Finding.status: "gone"})
+    elif label == "rejected":
+        asset.is_shadow = False
+        db.query(Finding).filter(
+            Finding.asset_id == asset.id,
+            Finding.kind == "shadow_asset",
+            Finding.status == "active",
+        ).update({Finding.status: "gone"})
+    # label == "uncertain" keeps existing inventory/shadow visibility for follow-up review
 
 
 @app.get("/health")
@@ -98,7 +195,6 @@ def get_overview(scan_id: int | None = Query(default=None), db: Session = Depend
     actionable = [f for f in findings if f.verdict in ("Applicable", "Likely")]
     total_risk = round(sum(f.risk_score for f in actionable), 1)
 
-    # Fix-First Remediation Groups
     remed_map: dict[str, dict] = defaultdict(lambda: {"action": "", "risk_removed": 0.0, "finding_count": 0, "compliance": set()})
     for f in actionable:
         act = f.remediation_action or f.title
@@ -168,6 +264,7 @@ def list_assets(scan_id: int | None = Query(default=None), db: Session = Depends
             "id": a.id, "fqdn": a.fqdn, "ip": a.ip, "env": a.env, "env_conf": a.env_conf,
             "in_inventory": a.in_inventory, "is_shadow": a.is_shadow,
             "attribution_score": a.attribution_score, "attribution_expl": a.attribution_expl,
+            "attribution_model_version": a.attribution_model_version or "synthetic-baseline",
             "analyst_label": a.analyst_label, "criticality": a.criticality, "journeys": a.journeys,
             "infra_info": a.infra_info, "ports": a.ports, "cert_info": a.cert_info,
         }
@@ -175,17 +272,264 @@ def list_assets(scan_id: int | None = Query(default=None), db: Session = Depends
     ]
 
 
-@app.post("/feedback")
+@app.post("/feedback", status_code=201)
 def submit_feedback(req: FeedbackRequest, db: Session = Depends(get_db)):
     asset = db.get(Asset, req.asset_id)
     if not asset:
         raise HTTPException(status_code=404, detail="Asset not found")
-    asset.analyst_label = req.label
-    if req.label == "confirmed":
-        asset.in_inventory = True
-        asset.is_shadow = False
+
+    reviewer = req.reviewer.strip() or "analyst"
+    note = req.note.strip()
+    reason = req.reason.strip()
+    corrected_label = req.corrected_label.strip()
+
+    # Cross-entity referential validation
+    resolved_scan_id = req.scan_id
+    if resolved_scan_id is not None:
+        if db.get(Scan, resolved_scan_id) is None:
+            raise HTTPException(status_code=422, detail=f"Referenced scan_id={resolved_scan_id} does not exist.")
+    else:
+        latest_scan = db.query(Scan).filter(Scan.status == "completed").order_by(Scan.id.desc()).first()
+        resolved_scan_id = latest_scan.id if latest_scan else None
+
+    if req.finding_id is not None:
+        finding = db.get(Finding, req.finding_id)
+        if finding is None or finding.asset_id != asset.id:
+            raise HTTPException(
+                status_code=422,
+                detail="Cross-entity reference rejected: finding_id does not belong to the specified asset.",
+            )
+
+    if req.observation_id is not None:
+        obs = db.get(EntityObservation, req.observation_id)
+        if obs is None or obs.entity_type != "asset" or obs.entity_id != asset.id:
+            raise HTTPException(
+                status_code=422,
+                detail="Cross-entity reference rejected: observation_id does not belong to the specified asset.",
+            )
+
+    # Prevent accidental duplicate active feedback submissions
+    duplicate = (
+        db.query(AnalystFeedback)
+        .filter(
+            AnalystFeedback.subject_type == "asset",
+            AnalystFeedback.subject_id == asset.id,
+            AnalystFeedback.label == req.label,
+            AnalystFeedback.corrected_label == corrected_label,
+            AnalystFeedback.note == note,
+            AnalystFeedback.status.in_(["pending_review", "approved"]),
+        )
+        .first()
+    )
+    if duplicate is not None:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Duplicate feedback already exists (feedback_id={duplicate.id}, status={duplicate.status}).",
+        )
+
+    # Capture original prediction & frozen attribution feature vector without modifying historical records
+    original_prediction = (
+        "owned_shadow" if asset.is_shadow else ("owned_inventory" if asset.in_inventory else "unattributed")
+    )
+    original_confidence = float(asset.attribution_score or 0.0)
+    model_version = asset.attribution_model_version or "synthetic-baseline"
+
+    active_assets = db.query(Asset).filter(Asset.status == "active").all()
+    if all(a.id != asset.id for a in active_assets):
+        active_assets.append(asset)
+    org_name, domains = _scope_org_and_domains()
+    feats_by_id, _, _ = compute_asset_feature_vectors(active_assets, org_name, domains)
+    feature_snapshot = feats_by_id.get(asset.id, [0.0] * 8)
+
+    if req.status == "approved":
+        db.query(AnalystFeedback).filter(
+            AnalystFeedback.subject_type == "asset",
+            AnalystFeedback.subject_id == asset.id,
+            AnalystFeedback.status == "approved",
+        ).update({AnalystFeedback.status: "superseded"})
+
+    action_name = f"analyst_feedback_{req.label}"
+    audit_parts = [f"status={req.status}", f"reviewer={reviewer}", f"orig={original_prediction}({original_confidence:.2f})"]
+    if corrected_label:
+        audit_parts.append(f"corrected={corrected_label}")
+    if reason:
+        audit_parts.append(f"reason={reason[:60]}")
+    if note:
+        audit_parts.append(f"note={note[:60]}")
+
+    audit_entry = append_audit_event(
+        db,
+        action=action_name,
+        target=asset.fqdn,
+        technique="analyst_decision",
+        allowed=True,
+        reason="; ".join(audit_parts),
+        commit=False,
+    )
+
+    fb_row = AnalystFeedback(
+        subject_type="asset",
+        subject_id=asset.id,
+        entity_key=asset.fqdn,
+        original_prediction=original_prediction,
+        original_confidence=original_confidence,
+        model_version_at_prediction=model_version,
+        label=req.label,
+        corrected_label=corrected_label,
+        reason=reason,
+        note=note,
+        reviewer=reviewer,
+        status=req.status,
+        scan_id=resolved_scan_id,
+        finding_id=req.finding_id,
+        observation_id=req.observation_id,
+        feature_snapshot=feature_snapshot,
+        audit_log_id=audit_entry.id,
+        reviewed_by=reviewer if req.status == "approved" else None,
+        reviewed_at=datetime.now(timezone.utc) if req.status == "approved" else None,
+    )
+    db.add(fb_row)
+
+    # Only approved feedback mutates active inventory flags; raw pending_review feedback stays isolated
+    if req.status == "approved":
+        _apply_approved_feedback_to_asset(db, asset, req.label)
+
     db.commit()
-    return {"asset_id": asset.id, "fqdn": asset.fqdn, "analyst_label": asset.analyst_label}
+    db.refresh(fb_row)
+    return _serialize_feedback(fb_row)
+
+
+@app.patch("/feedback/{feedback_id}/review")
+def review_feedback(feedback_id: int, req: FeedbackReviewRequest, db: Session = Depends(get_db)):
+    fb_row = db.get(AnalystFeedback, feedback_id)
+    if not fb_row:
+        raise HTTPException(status_code=404, detail="Feedback record not found")
+    if fb_row.status == "superseded":
+        raise HTTPException(status_code=409, detail="Superseded feedback cannot be re-reviewed.")
+    if fb_row.status == req.status:
+        raise HTTPException(status_code=409, detail=f"Feedback #{feedback_id} is already '{req.status}'.")
+
+    reviewer = req.reviewer.strip() or "lead-analyst"
+    note_suffix = f"; note={req.note.strip()[:80]}" if req.note.strip() else ""
+
+    if req.status == "approved":
+        db.query(AnalystFeedback).filter(
+            AnalystFeedback.subject_type == fb_row.subject_type,
+            AnalystFeedback.subject_id == fb_row.subject_id,
+            AnalystFeedback.id != fb_row.id,
+            AnalystFeedback.status == "approved",
+        ).update({AnalystFeedback.status: "superseded"})
+        asset = db.get(Asset, fb_row.subject_id)
+        if asset is not None:
+            _apply_approved_feedback_to_asset(db, asset, fb_row.label)
+
+    audit_entry = append_audit_event(
+        db,
+        action="analyst_feedback_review",
+        target=fb_row.entity_key,
+        technique="analyst_decision",
+        allowed=(req.status == "approved"),
+        reason=f"feedback_id={fb_row.id}; {fb_row.status}->{req.status}; reviewer={reviewer}{note_suffix}",
+        commit=False,
+    )
+    fb_row.status = req.status
+    fb_row.reviewed_by = reviewer
+    fb_row.reviewed_at = datetime.now(timezone.utc)
+    fb_row.audit_log_id = audit_entry.id
+    db.commit()
+    db.refresh(fb_row)
+    return _serialize_feedback(fb_row)
+
+
+@app.get("/feedback")
+def list_feedback(
+    asset_id: int | None = Query(default=None),
+    decision: str | None = Query(default=None),
+    status: str | None = Query(default=None),
+    since: str | None = Query(default=None),
+    until: str | None = Query(default=None),
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    db: Session = Depends(get_db),
+):
+    q = db.query(AnalystFeedback)
+    if asset_id is not None:
+        q = q.filter(AnalystFeedback.subject_id == asset_id)
+    if decision:
+        q = q.filter(AnalystFeedback.label == decision.strip().lower())
+    if status:
+        q = q.filter(AnalystFeedback.status == status.strip().lower())
+    if since:
+        try:
+            q = q.filter(AnalystFeedback.created_at >= datetime.fromisoformat(since.replace("Z", "+00:00")))
+        except ValueError:
+            raise HTTPException(status_code=422, detail="Invalid ISO timestamp for 'since'.")
+    if until:
+        try:
+            q = q.filter(AnalystFeedback.created_at <= datetime.fromisoformat(until.replace("Z", "+00:00")))
+        except ValueError:
+            raise HTTPException(status_code=422, detail="Invalid ISO timestamp for 'until'.")
+
+    total = q.count()
+    rows = q.order_by(AnalystFeedback.id.desc()).offset(offset).limit(limit).all()
+    return {
+        "items": [_serialize_feedback(r) for r in rows],
+        "total": total,
+        "limit": limit,
+        "offset": offset,
+    }
+
+
+@app.get("/assets/{asset_id}/feedback")
+def get_asset_feedback(asset_id: int, db: Session = Depends(get_db)):
+    asset = db.get(Asset, asset_id)
+    if not asset:
+        raise HTTPException(status_code=404, detail="Asset not found")
+    rows = (
+        db.query(AnalystFeedback)
+        .filter(AnalystFeedback.subject_type == "asset", AnalystFeedback.subject_id == asset.id)
+        .order_by(AnalystFeedback.id.desc())
+        .all()
+    )
+    return {
+        "asset": {
+            "id": asset.id,
+            "fqdn": asset.fqdn,
+            "attribution_score": asset.attribution_score,
+            "attribution_model_version": asset.attribution_model_version or "synthetic-baseline",
+            "is_shadow": asset.is_shadow,
+            "in_inventory": asset.in_inventory,
+            "analyst_label": asset.analyst_label,
+        },
+        "items": [_serialize_feedback(r) for r in rows],
+        "total": len(rows),
+    }
+
+
+@app.post("/models/attribution/retrain")
+def retrain_attribution(req: RetrainRequest = RetrainRequest(), db: Session = Depends(get_db)):
+    org_name, domains = _scope_org_and_domains()
+    reviewer = req.reviewer.strip() or "analyst"
+    try:
+        return retrain_and_persist_attribution_model(
+            db,
+            org_name,
+            domains,
+            reviewer=reviewer,
+            min_feedback_samples=req.min_feedback_samples,
+            min_f1=req.min_f1,
+            max_ece=req.max_ece,
+        )
+    except RetrainingUnavailableError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/models/attribution")
+def get_attribution_models(db: Session = Depends(get_db)):
+    models = list_attribution_models(db)
+    active = next((m for m in models if m["is_active"]), None)
+    readiness = get_retraining_readiness(db)
+    return {"active": active, "versions": models, "readiness": readiness}
 
 
 @app.get("/apis")
@@ -309,8 +653,18 @@ def get_audit(db: Session = Depends(get_db)):
     cfg = get_settings()
     chain = verify_audit_chain(db)
     logs = db.query(AuditLog).order_by(AuditLog.id.desc()).limit(100).all()
+    # Redact signature field in scope manifest response so cryptographic HMAC material is never leaked
+    sanitized_manifest = ""
+    if cfg.scope_file.exists():
+        try:
+            data = yaml.safe_load(cfg.scope_file.read_text(encoding="utf-8")) or {}
+            if "signature" in data and data["signature"]:
+                data["signature"] = "<hmac-sha256-verified>"
+            sanitized_manifest = yaml.safe_dump(data, sort_keys=False)
+        except Exception:
+            sanitized_manifest = ""
     return {
-        "scope_manifest": cfg.scope_file.read_text(encoding="utf-8") if cfg.scope_file.exists() else "",
+        "scope_manifest": sanitized_manifest,
         "audit_chain": chain,
         "logs": [
             {

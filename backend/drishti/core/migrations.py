@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import inspect
 import sqlite3
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -8,15 +9,55 @@ from pathlib import Path
 from typing import Callable
 
 
+class MigrationIntegrityError(RuntimeError):
+    """Raised when applied migration history drifts from current definitions."""
+
+
+def _legacy_v1_checksum(version: int, name: str) -> str:
+    """Historical Day-1 checksum format retained read-only for compatibility."""
+    return hashlib.sha256(f"{version}:{name}".encode("utf-8")).hexdigest()[:16]
+
+
+def _canonical_source(fn: Callable[[sqlite3.Connection], None]) -> str:
+    try:
+        src = inspect.getsource(fn)
+    except (OSError, TypeError):
+        src = f"{getattr(fn, '__module__', '')}.{getattr(fn, '__qualname__', repr(fn))}"
+    return "\n".join(line.rstrip() for line in src.strip().splitlines())
+
+
 @dataclass(frozen=True)
 class Migration:
     version: int
     name: str
     apply: Callable[[sqlite3.Connection], None]
+    definition: str | None = None
+    legacy_checksum: str | None = None
+    expected_definition_hash: str | None = None
+
+    @property
+    def definition_hash(self) -> str:
+        body = self.definition if self.definition is not None else _canonical_source(self.apply)
+        return hashlib.sha256(body.encode("utf-8")).hexdigest()
 
     @property
     def checksum(self) -> str:
-        return hashlib.sha256(f"{self.version}:{self.name}".encode("utf-8")).hexdigest()[:16]
+        payload = f"{self.version}:{self.name}:{self.definition_hash}"
+        return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:32]
+
+    def matches_stored_checksum(self, stored_checksum: str) -> bool:
+        if stored_checksum == self.checksum:
+            return True
+        # Accept Day-1 legacy checksum ONLY if the underlying migration definition
+        # has NOT drifted from its pinned original Day-1 implementation.
+        if (
+            self.legacy_checksum
+            and stored_checksum == self.legacy_checksum
+            and self.expected_definition_hash
+            and self.definition_hash == self.expected_definition_hash
+        ):
+            return True
+        return False
 
 
 def _table_exists(conn: sqlite3.Connection, table: str) -> bool:
@@ -96,15 +137,83 @@ def _m0003_p1_tech_js_columns(conn: sqlite3.Connection) -> None:
             conn.execute("ALTER TABLE technologies ADD COLUMN fingerprint_method VARCHAR(64)")
 
 
+def _m0004_p1_day2_feedback_workflow(conn: sqlite3.Connection) -> None:
+    """Additive Day-2 columns for full feedback provenance, review lifecycle, and candidate promotion."""
+    if _table_exists(conn, "assets"):
+        if not _column_exists(conn, "assets", "attribution_model_version"):
+            conn.execute("ALTER TABLE assets ADD COLUMN attribution_model_version VARCHAR(64)")
+
+    if _table_exists(conn, "analyst_feedback"):
+        add_fb_cols = [
+            ("original_prediction", "VARCHAR(64) NOT NULL DEFAULT ''"),
+            ("original_confidence", "FLOAT NOT NULL DEFAULT 0.0"),
+            ("model_version_at_prediction", "VARCHAR(64) NOT NULL DEFAULT ''"),
+            ("corrected_label", "VARCHAR(128) NOT NULL DEFAULT ''"),
+            ("reason", "TEXT NOT NULL DEFAULT ''"),
+            ("finding_id", "INTEGER REFERENCES findings(id)"),
+            ("observation_id", "INTEGER REFERENCES entity_observations(id)"),
+            ("reviewed_at", "DATETIME"),
+            ("reviewed_by", "VARCHAR(64)"),
+        ]
+        for col, ddl in add_fb_cols:
+            if not _column_exists(conn, "analyst_feedback", col):
+                conn.execute(f"ALTER TABLE analyst_feedback ADD COLUMN {col} {ddl}")
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS ix_analyst_feedback_label ON analyst_feedback(label)"
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS ix_analyst_feedback_created_at ON analyst_feedback(created_at)"
+        )
+
+    if _table_exists(conn, "attribution_models"):
+        add_model_cols = [
+            ("dataset_version", "VARCHAR(64) NOT NULL DEFAULT ''"),
+            ("training_params", "JSON NOT NULL DEFAULT '{}'"),
+            ("promotion_status", "VARCHAR(32) NOT NULL DEFAULT 'promoted'"),
+            ("rejection_reason", "TEXT NOT NULL DEFAULT ''"),
+            ("baseline_metrics", "JSON NOT NULL DEFAULT '{}'"),
+        ]
+        for col, ddl in add_model_cols:
+            if not _column_exists(conn, "attribution_models", col):
+                conn.execute(f"ALTER TABLE attribution_models ADD COLUMN {col} {ddl}")
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS ix_attribution_models_promo ON attribution_models(promotion_status)"
+        )
+
+
+# Pin canonical Day-1 definition hashes so legacy Day-1 DBs pass ONLY while code is unmodified.
+_M1_DEF_HASH = hashlib.sha256(_canonical_source(_m0001_p0_baseline).encode("utf-8")).hexdigest()
+_M2_DEF_HASH = hashlib.sha256(_canonical_source(_m0002_p1_feedback_and_models).encode("utf-8")).hexdigest()
+_M3_DEF_HASH = hashlib.sha256(_canonical_source(_m0003_p1_tech_js_columns).encode("utf-8")).hexdigest()
+
 MIGRATIONS: tuple[Migration, ...] = (
-    Migration(1, "p0_baseline", _m0001_p0_baseline),
-    Migration(2, "p1_feedback_and_models", _m0002_p1_feedback_and_models),
-    Migration(3, "p1_tech_js_columns", _m0003_p1_tech_js_columns),
+    Migration(
+        1,
+        "p0_baseline",
+        _m0001_p0_baseline,
+        legacy_checksum=_legacy_v1_checksum(1, "p0_baseline"),
+        expected_definition_hash=_M1_DEF_HASH,
+    ),
+    Migration(
+        2,
+        "p1_feedback_and_models",
+        _m0002_p1_feedback_and_models,
+        legacy_checksum=_legacy_v1_checksum(2, "p1_feedback_and_models"),
+        expected_definition_hash=_M2_DEF_HASH,
+    ),
+    Migration(
+        3,
+        "p1_tech_js_columns",
+        _m0003_p1_tech_js_columns,
+        legacy_checksum=_legacy_v1_checksum(3, "p1_tech_js_columns"),
+        expected_definition_hash=_M3_DEF_HASH,
+    ),
+    Migration(4, "p1_day2_feedback_workflow", _m0004_p1_day2_feedback_workflow),
 )
 
 
 def backup_sqlite_db(db_path: Path, backup_dir: Path | None = None) -> Path:
-    """Safely snapshots a WAL-enabled SQLite database using the online backup API."""
+    """Safely snapshots a WAL-enabled SQLite database using the online backup API and validates integrity."""
     ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     target_dir = backup_dir or db_path.parent
     target_dir.mkdir(parents=True, exist_ok=True)
@@ -113,10 +222,67 @@ def backup_sqlite_db(db_path: Path, backup_dir: Path | None = None) -> Path:
     dst_conn = sqlite3.connect(str(backup_path), timeout=30.0)
     try:
         src_conn.backup(dst_conn)
+        integrity = dst_conn.execute("PRAGMA integrity_check;").fetchone()[0]
+        if str(integrity).lower() != "ok":
+            raise MigrationIntegrityError(f"Backup integrity_check failed: {integrity!r}")
     finally:
         dst_conn.close()
         src_conn.close()
     return backup_path
+
+
+def validate_applied_migrations(
+    conn: sqlite3.Connection,
+    migrations: tuple[Migration, ...] = MIGRATIONS,
+) -> set[int]:
+    """Validates schema_migrations rows against current definitions:
+    - rejects missing/null metadata (name, checksum)
+    - rejects unknown or future migration versions
+    - rejects checksum drift on already-applied migrations
+    - rejects missing predecessor version gaps
+    """
+    rows = conn.execute(
+        "SELECT version, name, checksum FROM schema_migrations ORDER BY version ASC"
+    ).fetchall()
+    by_version = {m.version: m for m in migrations}
+    max_defined = max(by_version.keys(), default=0)
+    applied_versions: set[int] = set()
+
+    for version, name, stored_checksum in rows:
+        if version is None or not name or not str(name).strip() or not stored_checksum or not str(stored_checksum).strip():
+            raise MigrationIntegrityError(
+                f"Corrupted or missing migration metadata in schema_migrations for version={version!r}."
+            )
+        if version not in by_version:
+            kind = "future" if version > max_defined else "unknown"
+            raise MigrationIntegrityError(
+                f"Database contains {kind} migration version {version} ({name!r}) "
+                f"not present in current migration definitions (max={max_defined})."
+            )
+        mig = by_version[version]
+        if name != mig.name:
+            raise MigrationIntegrityError(
+                f"Migration name drift for version {version}: stored={name!r}, expected={mig.name!r}."
+            )
+        if not mig.matches_stored_checksum(str(stored_checksum)):
+            raise MigrationIntegrityError(
+                f"Checksum drift detected for applied migration {version:04d}_{mig.name}: "
+                f"stored={stored_checksum!r}, expected={mig.checksum!r}. "
+                f"Refusing to silently rewrite historical migration history."
+            )
+        applied_versions.add(int(version))
+
+    # Detect gaps where a later version was recorded while an earlier required version is missing
+    if applied_versions:
+        max_applied = max(applied_versions)
+        expected_prefix = {m.version for m in migrations if m.version <= max_applied}
+        missing = sorted(expected_prefix - applied_versions)
+        if missing:
+            raise MigrationIntegrityError(
+                f"Missing migration history entries {missing} prior to applied version {max_applied}."
+            )
+
+    return applied_versions
 
 
 def run_sqlite_migrations(
@@ -126,7 +292,7 @@ def run_sqlite_migrations(
     migrations: tuple[Migration, ...] = MIGRATIONS,
     create_backup: bool = True,
 ) -> dict:
-    """Applies pending SQLite migrations transactionally and idempotently."""
+    """Validates history and applies pending SQLite migrations transactionally, safely under concurrency."""
     conn.execute("PRAGMA foreign_keys=ON;")
     conn.execute("PRAGMA busy_timeout=30000;")
     conn.execute(
@@ -141,22 +307,25 @@ def run_sqlite_migrations(
     )
     conn.commit()
 
-    applied = {
-        row[0] for row in conn.execute("SELECT version FROM schema_migrations").fetchall()
-    }
-    pending = [m for m in migrations if m.version not in applied]
+    # Validate before deciding whether backup is required
+    applied_initial = validate_applied_migrations(conn, migrations)
+    pending_initial = [m for m in migrations if m.version not in applied_initial]
 
     backup_file: str | None = None
-    if pending and create_backup and db_path is not None and db_path.exists() and db_path.stat().st_size > 0:
+    if pending_initial and create_backup and db_path is not None and db_path.exists() and db_path.stat().st_size > 0:
         backup_file = str(backup_sqlite_db(db_path))
 
     applied_now: list[str] = []
-    for mig in pending:
-        # Use explicit transaction so any error rolls back cleanly without partial schema state.
+    for mig in migrations:
         old_isolation = conn.isolation_level
         conn.isolation_level = None
         try:
             conn.execute("BEGIN IMMEDIATE")
+            # Re-validate inside write lock to prevent concurrent startup race conditions
+            applied_locked = validate_applied_migrations(conn, migrations)
+            if mig.version in applied_locked:
+                conn.execute("COMMIT")
+                continue
             mig.apply(conn)
             conn.execute(
                 "INSERT INTO schema_migrations (version, name, checksum, applied_at) VALUES (?, ?, ?, ?)",
@@ -191,7 +360,6 @@ def run_migrations_for_engine(engine, *, create_backup: bool = True) -> dict:
 
     raw_conn = engine.raw_connection()
     try:
-        # SQLAlchemy DBAPI proxy wraps sqlite3.Connection under .driver_connection / .connection
         sqlite_conn = getattr(raw_conn, "driver_connection", None) or getattr(raw_conn, "connection", raw_conn)
         return run_sqlite_migrations(sqlite_conn, db_path=db_path, create_backup=create_backup)
     finally:
