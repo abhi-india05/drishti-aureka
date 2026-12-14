@@ -4,6 +4,7 @@ services:
     command: -conf /etc/coredns/Corefile
     volumes:
       - ./lab/coredns:/etc/coredns:ro
+    restart: unless-stopped
     networks:
       labnet:
         ipv4_address: 172.28.0.2
@@ -17,24 +18,28 @@ services:
     ports:
       - "127.0.0.1:8080:80"
       - "127.0.0.1:8443:443"
+    restart: unless-stopped
     networks:
       labnet:
         ipv4_address: 172.28.0.10
 
   legacy-apache:
     image: httpd:2.4.49
+    restart: unless-stopped
     networks:
       labnet:
         ipv4_address: 172.28.0.11
 
   ssh-ubuntu:
     build: ./lab/ssh-ubuntu
+    restart: unless-stopped
     networks:
       labnet:
         ipv4_address: 172.28.0.12
 
   mock-services:
     build: ./lab/mock-services
+    restart: unless-stopped
     networks:
       labnet:
         ipv4_address: 172.28.0.13
@@ -49,17 +54,19 @@ services:
         ipv4_address: 172.28.0.20
 
   drishti-api:
-    build: ./backend
+    build:
+      context: ./backend
+      target: runtime
     dns:
       - 172.28.0.2
     ports:
       - "127.0.0.1:8000:8000"
     volumes:
-      - ./backend:/app
-      - ./data/cache:/cache
+      - ./backend/drishti:/app/drishti
+      - ./data/cache:/cache:ro
       - drishti_db:/var/lib/drishti
-      - ./lab:/lab
-      - ./scope.yaml:/app/scope.yaml
+      - ./lab:/lab:ro
+      - ./scope.yaml:/app/scope.yaml:ro
     env_file:
       - .env
     environment:
@@ -68,6 +75,13 @@ services:
       - DRISHTI_LAB_DIR=/lab
       - DRISHTI_CACHE_DIR=/cache
       - DRISHTI_DNS_SERVER=172.28.0.2
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/health/ready"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    restart: unless-stopped
     depends_on:
       - coredns
       - edge-nginx

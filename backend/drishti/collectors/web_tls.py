@@ -1,3 +1,4 @@
+import logging
 import hashlib
 import re
 import ssl
@@ -7,6 +8,7 @@ from bs4 import BeautifulSoup
 from cryptography import x509
 from cryptography.x509.oid import NameOID
 from drishti.core.scope_guard import OutOfScopeError, ScopeGuard
+logger = logging.getLogger(__name__)
 from drishti.core.scoped_http import open_pinned_socket, scoped_request
 
 MAX_JS_SCRIPT_BYTES = 262_144  # 256 KB hard cap for static script inspection
@@ -173,7 +175,8 @@ def probe_http(fqdn: str, guard: ScopeGuard, mode: str = "lab") -> dict:
             }
         except OutOfScopeError:
             raise
-        except Exception:
+        except Exception as exc:
+            logger.debug("Collector skipped unreachable target in %s: %s", __name__, type(exc).__name__)
             continue
 
     return {"reachable": False}

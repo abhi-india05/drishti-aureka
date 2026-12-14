@@ -1,9 +1,8 @@
 """One-page Executive Board Brief generator (FR-6.7 / I-8).
 
 Builds a deterministic, evidence-backed executive summary strictly from persisted
-Drishti scan snapshots — works 100% offline with zero LLM dependency. Optional
-LLM prose enhancement uses the existing cached LlmGateway only when explicitly
-requested and configured, never sending secrets or raw scraped bodies externally.
+Drishti scan snapshots via shared temporal & Fix-First services — works 100% offline
+with zero LLM dependency.
 """
 
 from __future__ import annotations
@@ -11,58 +10,23 @@ from __future__ import annotations
 from collections import defaultdict
 from datetime import datetime, timezone
 from sqlalchemy.orm import Session
+
 from drishti.core.config import Settings, get_settings
-from drishti.core.models import (
-    ApiEndpoint, Asset, AttackPath, ChangeEvent, Dependency,
-    EntityObservation, Evidence, Finding, Scan, Technology, ThirdParty,
-)
+from drishti.core.models import Evidence, Scan
 from drishti.core.scope_guard import ScopeGuard, verify_audit_chain
 from drishti.engines.compliance import (
     REGULATORY_DISCLAIMER,
     load_compliance_config,
-    normalize_compliance_tags,
     summarize_regulatory_themes,
 )
 from drishti.llm.gateway import LlmGateway
+from drishti.services.overview_service import build_fix_first_groups
+from drishti.services.temporal import load_scan_entities
 
 
 def _load_scan_entities(db: Session, scan_id: int) -> dict:
-    """Loads strictly scan-scoped immutable observations for a completed scan."""
-    def load_obs(model, etype: str):
-        rows = (
-            db.query(EntityObservation)
-            .filter_by(scan_id=scan_id, entity_type=etype)
-            .all()
-        )
-        return [model(id=r.entity_id, **(r.snapshot or {})) for r in rows]
-
-    assets = load_obs(Asset, "asset")
-    techs = load_obs(Technology, "technology")
-    apis = load_obs(ApiEndpoint, "api")
-    findings = load_obs(Finding, "finding")
-    deps = load_obs(Dependency, "dependency")
-    tps = load_obs(ThirdParty, "third_party")
-
-    third_party_historical = bool(tps) or not bool(deps)
-    if not tps and deps:
-        # Pre-Day-4 scan fallback: include ONLY vendors referenced in this scan's dependencies
-        dep_tp_ids = {d.third_party_id for d in deps}
-        tps = db.query(ThirdParty).filter(ThirdParty.id.in_(dep_tp_ids)).all()
-
-    paths = db.query(AttackPath).filter(AttackPath.scan_id == scan_id).order_by(AttackPath.score.desc()).all()
-    changes = db.query(ChangeEvent).filter(ChangeEvent.scan_id == scan_id).order_by(ChangeEvent.id.desc()).all()
-
-    return {
-        "assets": assets,
-        "technologies": techs,
-        "apis": apis,
-        "findings": findings,
-        "dependencies": deps,
-        "third_parties": tps,
-        "third_party_historical": third_party_historical,
-        "attack_paths": paths,
-        "changes": changes,
-    }
+    """Delegates to the single shared temporal observation loader."""
+    return load_scan_entities(db, scan_id)
 
 
 def build_board_brief(
@@ -76,7 +40,7 @@ def build_board_brief(
 ) -> dict:
     cfg = settings or get_settings()
     comp_cfg = load_compliance_config(cfg.cache_dir)
-    data = _load_scan_entities(db, scan.id)
+    data = load_scan_entities(db, scan.id)
 
     assets = data["assets"]
     findings = data["findings"]
@@ -97,7 +61,6 @@ def build_board_brief(
         if sev in severity_counts:
             severity_counts[sev] += 1
 
-    # Business journeys affected (derived strictly from scan assets & actionable findings)
     journey_map: dict[str, dict] = defaultdict(lambda: {"journey": "", "assets": set(), "finding_count": 0, "critical_high": 0, "risk_sum": 0.0})
     for a in assets:
         for j in (a.journeys or []):
@@ -130,7 +93,6 @@ def build_board_brief(
         key=lambda x: (-x["risk_sum"], -x["critical_high_count"], x["journey"]),
     )[:5]
 
-    # Top third-party & supply-chain risks
     tp_dep_assets: dict[int, set[str]] = defaultdict(set)
     tp_missing_sri: dict[int, int] = defaultdict(int)
     for d in deps:
@@ -156,39 +118,22 @@ def build_board_brief(
     )[:4]
 
     top_attack_paths = [
-        {
-            "pattern": p.pattern,
-            "title": p.title,
-            "score": round(float(p.score or 0.0), 1),
-        }
+        {"pattern": p.pattern, "title": p.title, "score": round(float(p.score or 0.0), 1)}
         for p in paths[:3]
     ]
 
-    # Highest-impact Fix-First remediation recommendations
-    remed_map: dict[str, dict] = defaultdict(lambda: {"action": "", "risk_removed": 0.0, "finding_count": 0, "frameworks": set()})
-    for f in actionable:
-        act = f.remediation_action or f.title
-        remed_map[act]["action"] = act
-        remed_map[act]["risk_removed"] = round(remed_map[act]["risk_removed"] + float(f.risk_score or 0.0), 1)
-        remed_map[act]["finding_count"] += 1
-        for tag in normalize_compliance_tags(f.compliance_tags, cfg=comp_cfg):
-            remed_map[act]["frameworks"].add(tag["framework"])
+    # Single shared Fix-First computation with Overview
+    top_remediations = [
+        {
+            "action": g["action"],
+            "risk_removed": g["risk_removed"],
+            "risk_share_pct": g["risk_share_pct"],
+            "finding_count": g["finding_count"],
+            "frameworks": g["frameworks"],
+        }
+        for g in build_fix_first_groups(actionable, total_risk, comp_cfg, limit=4)
+    ]
 
-    top_remediations = sorted(
-        [
-            {
-                "action": v["action"],
-                "risk_removed": v["risk_removed"],
-                "risk_share_pct": round(100.0 * v["risk_removed"] / max(1.0, total_risk), 1),
-                "finding_count": v["finding_count"],
-                "frameworks": sorted(v["frameworks"]),
-            }
-            for v in remed_map.values()
-        ],
-        key=lambda x: (-x["risk_removed"], x["action"]),
-    )[:4]
-
-    # Important newly discovered or changed exposures for this scan
     notable_changes = [
         {
             "entity_type": c.entity_type,
@@ -206,10 +151,7 @@ def build_board_brief(
         for c in changes[:5]
     ]
 
-    # Regulatory theme summary
     reg_summary = summarize_regulatory_themes(actionable, cfg=comp_cfg)
-
-    # Evidence & confidence statistics
     avg_conf = round(
         sum(float(f.confidence or 0.0) for f in actionable) / max(1, len(actionable)),
         3,
@@ -235,7 +177,6 @@ def build_board_brief(
 
     narrative = default_narrative
     llm_used = False
-    # Optional cached LLM enhancement ONLY when explicitly requested AND configured locally
     if include_llm and cfg.llm_provider == "openai_compat" and cfg.scope_file.exists() and cfg.scope_secret:
         try:
             guard = ScopeGuard(cfg.scope_file, cfg.scope_secret, db)
@@ -272,7 +213,7 @@ def build_board_brief(
             "started_at": scan.started_at.isoformat() if scan.started_at else None,
             "finished_at": scan.finished_at.isoformat() if scan.finished_at else None,
             "is_historical": is_historical,
-            "historical_observations_available": bool(assets or findings or apis),
+            "historical_observations_available": data["has_observations"],
             "third_party_snapshot_available": data["third_party_historical"],
         },
         "executive_summary": narrative,

@@ -1,9 +1,46 @@
 const API_BASE = import.meta.env.VITE_API_BASE || "http://127.0.0.1:8000";
+const STORAGE_KEY = "drishti_api_token";
+
+export class ApiError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+  }
+}
+
+export function getStoredApiToken(): string {
+  try {
+    return (typeof window !== "undefined" && window.localStorage?.getItem(STORAGE_KEY)) || import.meta.env.VITE_API_KEY || "";
+  } catch {
+    return import.meta.env.VITE_API_KEY || "";
+  }
+}
+
+export function setStoredApiToken(token: string): void {
+  try {
+    if (typeof window !== "undefined" && window.localStorage) {
+      if (token.trim()) window.localStorage.setItem(STORAGE_KEY, token.trim());
+      else window.localStorage.removeItem(STORAGE_KEY);
+    }
+  } catch {
+    // ignore storage restriction
+  }
+}
 
 async function req<T>(path: string, opts?: RequestInit): Promise<T> {
+  const token = getStoredApiToken();
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    ...(opts?.headers as Record<string, string> | undefined)
+  };
+  if (token) {
+    headers["Authorization"] = `Bearer ${token}`;
+  }
   const res = await fetch(`${API_BASE}${path}`, {
-    headers: { "Content-Type": "application/json" },
-    ...opts
+    ...opts,
+    headers
   });
   if (!res.ok) {
     let detail = await res.text();
@@ -13,7 +50,7 @@ async function req<T>(path: string, opts?: RequestInit): Promise<T> {
     } catch {
       // keep raw text
     }
-    throw new Error(detail || `API error ${res.status}`);
+    throw new ApiError(res.status, detail || `API error ${res.status}`);
   }
   return res.json();
 }
@@ -39,10 +76,13 @@ export const api = {
     const suffix = qs.toString() ? `?${qs.toString()}` : "";
     return req<any[]>(`/scans${suffix}`);
   },
-  triggerScan: (mode: string = "lab", fixtureExtraForgotten = false) =>
+  getScan: (scanId: number) => req<any>(`/scans/${scanId}`),
+  cancelScan: (scanId: number) =>
+    req<any>(`/scans/${scanId}/cancel`, { method: "POST" }),
+  triggerScan: (mode: string = "lab", fixtureExtraForgotten = false, wait = true) =>
     req<any>("/scans", {
       method: "POST",
-      body: JSON.stringify({ mode, fixture_extra_forgotten: fixtureExtraForgotten })
+      body: JSON.stringify({ mode, fixture_extra_forgotten: fixtureExtraForgotten, wait })
     }),
   getOverview: (scanId?: number) =>
     req<any>(scanId !== undefined ? `/overview?scan_id=${scanId}` : "/overview"),

@@ -1,3 +1,4 @@
+import threading
 from dataclasses import dataclass, field
 from sqlalchemy.orm import Session
 from drishti.core.config import Settings
@@ -14,4 +15,6 @@ class ScanContext:
     settings: Settings
     llm: LlmGateway
     fixture_extra_forgotten: bool = False
+    cancel_event: threading.Event | None = None
+    deadline_monotonic: float | None = None
     stats: dict = field(default_factory=dict)

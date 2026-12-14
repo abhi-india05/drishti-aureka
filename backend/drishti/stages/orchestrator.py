@@ -1,3 +1,5 @@
+import logging
+import threading
 import time
 from datetime import datetime, timezone
 from sqlalchemy.orm import Session
@@ -17,6 +19,23 @@ from drishti.stages import (
     s08_diff,
 )
 from drishti.stages.context import ScanContext
+
+logger = logging.getLogger(__name__)
+
+
+class ScanCancelledError(RuntimeError):
+    """Raised when a running scan receives a cooperative cancellation signal."""
+
+
+class ScanTimeoutError(TimeoutError):
+    """Raised when a running scan exceeds its configured wall-clock timeout."""
+
+
+def _check_lifecycle(ctx: ScanContext, stage_name: str) -> None:
+    if ctx.cancel_event is not None and ctx.cancel_event.is_set():
+        raise ScanCancelledError(f"Scan #{ctx.scan_id} cancelled before stage {stage_name}.")
+    if ctx.deadline_monotonic is not None and time.monotonic() > ctx.deadline_monotonic:
+        raise ScanTimeoutError(f"Scan #{ctx.scan_id} exceeded timeout before stage {stage_name}.")
 
 
 def _persist_scan_observations(db: Session, scan_id: int) -> None:
@@ -43,7 +62,6 @@ def _persist_scan_observations(db: Session, scan_id: int) -> None:
                 snapshot=snapshot,
             ))
 
-    # Also snapshot ThirdParty vendors active in this scan's dependencies for full historical time travel
     active_tp_ids = {
         d.third_party_id
         for d in db.query(Dependency).filter(Dependency.status == "active").all()
@@ -74,50 +92,123 @@ def run_full_scan(
     mode: str = "lab",
     settings: Settings | None = None,
     fixture_extra_forgotten: bool = False,
+    *,
+    existing_scan_id: int | None = None,
+    cancel_event: threading.Event | None = None,
+    timeout_sec: int | None = None,
 ) -> Scan:
     cfg = settings or get_settings()
     t0 = time.perf_counter()
+    deadline = (time.monotonic() + float(timeout_sec)) if timeout_sec else None
 
-    guard = ScopeGuard(cfg.scope_file, cfg.scope_secret, db)
-    llm = LlmGateway(db, cfg, guard)
-
-    scan = Scan(mode=mode, status="running", stats={})
-    db.add(scan)
-    db.commit()
-    db.refresh(scan)
-
-    ctx = ScanContext(
-        scan_id=scan.id,
-        mode=mode,
-        db=db,
-        guard=guard,
-        settings=cfg,
-        llm=llm,
-        fixture_extra_forgotten=fixture_extra_forgotten,
-    )
+    if existing_scan_id is not None:
+        scan = db.get(Scan, existing_scan_id)
+        if scan is None:
+            raise ValueError(f"Pre-created scan #{existing_scan_id} not found.")
+        scan_id = scan.id
+    else:
+        scan = Scan(mode=mode, status="running", stats={})
+        db.add(scan)
+        db.commit()
+        db.refresh(scan)
+        scan_id = scan.id
 
     try:
+        guard = ScopeGuard(cfg.scope_file, cfg.scope_secret, db)
+        llm = LlmGateway(db, cfg, guard)
+
+        ctx = ScanContext(
+            scan_id=scan_id,
+            mode=mode,
+            db=db,
+            guard=guard,
+            settings=cfg,
+            llm=llm,
+            fixture_extra_forgotten=fixture_extra_forgotten,
+            cancel_event=cancel_event,
+            deadline_monotonic=deadline,
+        )
+
+        _check_lifecycle(ctx, "s01_discover")
         ctx.stats["assets_discovered"] = s01_discover.run(ctx)
+        _check_lifecycle(ctx, "s02_attribute_env")
         s02_attribute_env.run(ctx)
+        _check_lifecycle(ctx, "s03_api_inventory")
         ctx.stats["apis_discovered"] = s03_api_inventory.run(ctx)
+        _check_lifecycle(ctx, "s04_tech_cve")
         s04_tech_cve.run(ctx)
+        _check_lifecycle(ctx, "s05_third_party")
         ctx.stats["dependencies_discovered"] = s05_third_party.run(ctx)
+        _check_lifecycle(ctx, "s06_risk_paths")
         s06_risk_paths.run(ctx)
 
-        # Persist immutable per-scan observations BEFORE diffing so s08_diff compares
-        # immutable EntityObservation records across consecutive completed scans.
-        _persist_scan_observations(db, scan.id)
+        _check_lifecycle(ctx, "persist_observations")
+        _persist_scan_observations(db, scan_id)
+        _check_lifecycle(ctx, "s08_diff")
         s08_diff.run(ctx)
 
         ctx.stats["duration_sec"] = round(time.perf_counter() - t0, 2)
+        scan = db.get(Scan, scan_id) or scan
         scan.status = "completed"
         scan.finished_at = datetime.now(timezone.utc)
         scan.stats = ctx.stats
         db.commit()
         db.refresh(scan)
+        logger.info("Scan #%s completed in %.2fs", scan_id, ctx.stats["duration_sec"], extra={"scan_id": scan_id})
         return scan
+    except ScanCancelledError:
+        logger.warning("Scan #%s cancelled by operator", scan_id, extra={"scan_id": scan_id})
+        try:
+            db.rollback()
+            cancelled_scan = db.get(Scan, scan_id)
+            if cancelled_scan is not None:
+                cancelled_scan.status = "cancelled"
+                cancelled_scan.finished_at = datetime.now(timezone.utc)
+                cancelled_scan.stats = {
+                    "error_code": "scan_cancelled",
+                    "error": "Scan was cancelled by request.",
+                    "duration_sec": round(time.perf_counter() - t0, 2),
+                }
+                db.commit()
+        except Exception:
+            db.rollback()
+        raise
+    except ScanTimeoutError:
+        logger.warning("Scan #%s timed out after %.2fs", scan_id, time.perf_counter() - t0, extra={"scan_id": scan_id})
+        try:
+            db.rollback()
+            timed_out = db.get(Scan, scan_id)
+            if timed_out is not None:
+                timed_out.status = "failed"
+                timed_out.finished_at = datetime.now(timezone.utc)
+                timed_out.stats = {
+                    "error_code": "scan_timeout",
+                    "error_type": "ScanTimeoutError",
+                    "error": "Scan exceeded maximum allowed duration.",
+                    "duration_sec": round(time.perf_counter() - t0, 2),
+                }
+                db.commit()
+        except Exception:
+            db.rollback()
+        raise
     except Exception as exc:
-        scan.status = "failed"
-        scan.stats = {"error": str(exc)}
-        db.commit()
+        logger.exception("Scan #%s failed during mode=%s execution", scan_id, mode, extra={"scan_id": scan_id})
+        try:
+            db.rollback()
+            failed_scan = db.get(Scan, scan_id)
+            if failed_scan is not None:
+                failed_scan.status = "failed"
+                failed_scan.finished_at = datetime.now(timezone.utc)
+                failed_scan.stats = {
+                    "error_code": "scan_execution_failed",
+                    "error_type": type(exc).__name__,
+                    "error": f"Scan failed ({type(exc).__name__}). Check server logs for details.",
+                }
+                db.commit()
+        except Exception:
+            logger.exception("Unable to persist failed status for scan #%s after rollback", scan_id)
+            try:
+                db.rollback()
+            except Exception:
+                pass
         raise

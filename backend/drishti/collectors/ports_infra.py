@@ -1,8 +1,10 @@
+import logging
 import shutil
 import socket
 import subprocess
 import xml.etree.ElementTree as ET
 from drishti.core.scope_guard import OutOfScopeError, ScopeGuard
+logger = logging.getLogger(__name__)
 from drishti.core.scoped_http import scoped_connect, scoped_request
 
 
@@ -85,7 +87,8 @@ def scan_ports_lab(ip: str, fqdn: str, guard: ScopeGuard) -> list[dict]:
                 ports_found.append({"port": port, "proto": "tcp", "service": svc, "banner": banner})
         except OutOfScopeError:
             raise
-        except Exception:
+        except Exception as exc:
+            logger.debug("Collector skipped unreachable target in %s: %s", __name__, type(exc).__name__)
             continue
     return ports_found
 

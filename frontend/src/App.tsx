@@ -1,13 +1,14 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { Radar, Play, RefreshCw, PlusCircle, History, ChevronLeft, ChevronRight, RotateCcw } from "lucide-react";
-import { api } from "./api/client";
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useState } from "react";
+import { Radar, Play, RefreshCw, PlusCircle, History, ChevronLeft, ChevronRight, RotateCcw, KeyRound } from "lucide-react";
+import { ApiError, api, getStoredApiToken, setStoredApiToken } from "./api/client";
 import { EvidenceDrawer, EvidenceTarget } from "./components/EvidenceDrawer";
 import { OverviewPage } from "./pages/OverviewPage";
-import { InventoryPage } from "./pages/InventoryPage";
-import { VulnerabilitiesPage } from "./pages/VulnerabilitiesPage";
-import { GraphPage } from "./pages/GraphPage";
-import { BenchmarksAuditPage } from "./pages/BenchmarksAuditPage";
-import { BoardBriefPage } from "./pages/BoardBriefPage";
+
+const InventoryPage = lazy(() => import("./pages/InventoryPage").then((m) => ({ default: m.InventoryPage })));
+const VulnerabilitiesPage = lazy(() => import("./pages/VulnerabilitiesPage").then((m) => ({ default: m.VulnerabilitiesPage })));
+const GraphPage = lazy(() => import("./pages/GraphPage").then((m) => ({ default: m.GraphPage })));
+const BenchmarksAuditPage = lazy(() => import("./pages/BenchmarksAuditPage").then((m) => ({ default: m.BenchmarksAuditPage })));
+const BoardBriefPage = lazy(() => import("./pages/BoardBriefPage").then((m) => ({ default: m.BoardBriefPage })));
 
 type Page = "overview" | "inventory" | "vulns" | "graph" | "bench" | "brief";
 
@@ -29,8 +30,9 @@ export default function App() {
   const [scanning, setScanning] = useState(false);
   const [loadingBrief, setLoadingBrief] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [authRequired, setAuthRequired] = useState(false);
+  const [tokenInput, setTokenInput] = useState(() => getStoredApiToken());
 
-  // Completed scans in chronological order (oldest -> newest) for time-travel navigation
   const completedScansAsc = useMemo(() => {
     return scans
       .filter((s) => s.status === "completed")
@@ -51,6 +53,7 @@ export default function App() {
 
   const loadAll = useCallback(async (scanId?: number) => {
     setLoadError(null);
+    setAuthRequired(false);
     setLoadingBrief(true);
     try {
       const [sc, ov, as, inf, ap, vu, tp, gr, bb, bn, au] = await Promise.all([
@@ -64,7 +67,7 @@ export default function App() {
         api.getGraph(scanId),
         api.getBoardBrief(scanId),
         api.getBench(),
-        api.getAudit()
+        api.getAudit().catch((e) => (e instanceof ApiError && e.status === 403 ? null : Promise.reject(e)))
       ]);
       setScans(sc);
       setOverview(ov);
@@ -78,6 +81,9 @@ export default function App() {
       setBench(bn);
       setAudit(au);
     } catch (e: any) {
+      if (e instanceof ApiError && (e.status === 401 || e.status === 403)) {
+        setAuthRequired(true);
+      }
       setLoadError(e?.message || "Failed to fetch Drishti API");
     } finally {
       setLoadingBrief(false);
@@ -90,10 +96,13 @@ export default function App() {
 
   const runScan = async (mode: string, extraForgotten = false) => {
     setScanning(true);
+    setLoadError(null);
     try {
       await api.triggerScan(mode, extraForgotten);
       setSelectedScan(undefined);
       await loadAll(undefined);
+    } catch (e: any) {
+      setLoadError(e?.message || "Failed to trigger scan");
     } finally {
       setScanning(false);
     }
@@ -109,6 +118,12 @@ export default function App() {
     }
   };
 
+  const handleSaveToken = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setStoredApiToken(tokenInput);
+    await loadAll(selectedScan);
+  };
+
   return (
     <div className="min-h-screen flex flex-col">
       <header className="no-print border-b border-slate-800 bg-slate-950/90 sticky top-0 z-30 backdrop-blur">
@@ -122,7 +137,6 @@ export default function App() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {/* Chronological Time-Travel Control (FR-5.6) */}
             {completedScansAsc.length > 0 && (
               <div className="inline-flex items-center gap-1 bg-slate-900 border border-slate-700 rounded-lg px-1.5 py-1">
                 <History className="w-3.5 h-3.5 text-cyan-400 ml-1" />
@@ -198,7 +212,6 @@ export default function App() {
           </div>
         </div>
 
-        {/* Historical Mode Banner */}
         {isHistorical && activeScanMeta && (
           <div data-testid="historical-mode-banner" className="bg-amber-950/60 border-t border-amber-500/40 px-4 py-1.5">
             <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2 text-xs text-amber-200">
@@ -236,28 +249,47 @@ export default function App() {
       </header>
 
       <main className="max-w-7xl w-full mx-auto px-4 py-6 flex-1">
+        {authRequired && (
+          <form onSubmit={handleSaveToken} className="no-print mb-4 p-4 rounded-xl bg-slate-900 border border-amber-500/40 flex flex-wrap items-center gap-3 text-xs">
+            <KeyRound className="w-4 h-4 text-amber-400 shrink-0" />
+            <span className="text-amber-200 font-medium">API Authentication Enabled — enter your Bearer/API key:</span>
+            <input
+              type="password"
+              aria-label="Drishti API key"
+              value={tokenInput}
+              onChange={(e) => setTokenInput(e.target.value)}
+              placeholder="Enter API key"
+              className="px-2.5 py-1.5 rounded bg-slate-950 border border-slate-700 text-slate-200 flex-1 min-w-[200px]"
+            />
+            <button type="submit" className="px-3 py-1.5 rounded bg-cyan-600 hover:bg-cyan-500 font-semibold">
+              Connect
+            </button>
+          </form>
+        )}
         {loadError && (
           <div role="alert" className="no-print mb-4 p-3 rounded-lg bg-red-950/40 border border-red-500/40 text-xs text-red-200">
             {loadError}
           </div>
         )}
         {page === "overview" && <OverviewPage data={overview} onInspect={setDrawer} />}
-        {page === "inventory" && (
-          <InventoryPage
-            assets={assets}
-            apis={apis}
-            thirdParties={thirdParties}
-            infrastructure={infrastructure}
-            scanId={selectedScan}
-            isHistorical={isHistorical}
-            onInspect={setDrawer}
-            onRefresh={() => loadAll(selectedScan)}
-          />
-        )}
-        {page === "vulns" && <VulnerabilitiesPage vulns={vulns} onInspect={setDrawer} />}
-        {page === "graph" && <GraphPage graphData={graphData} onInspect={setDrawer} />}
-        {page === "bench" && <BenchmarksAuditPage bench={bench} audit={audit} />}
-        {page === "brief" && <BoardBriefPage brief={boardBrief} loading={loadingBrief} error={loadError} />}
+        <Suspense fallback={<div className="p-6 text-xs text-slate-400">Loading view...</div>}>
+          {page === "inventory" && (
+            <InventoryPage
+              assets={assets}
+              apis={apis}
+              thirdParties={thirdParties}
+              infrastructure={infrastructure}
+              scanId={selectedScan}
+              isHistorical={isHistorical}
+              onInspect={setDrawer}
+              onRefresh={() => loadAll(selectedScan)}
+            />
+          )}
+          {page === "vulns" && <VulnerabilitiesPage vulns={vulns} onInspect={setDrawer} />}
+          {page === "graph" && <GraphPage graphData={graphData} onInspect={setDrawer} />}
+          {page === "bench" && <BenchmarksAuditPage bench={bench} audit={audit} />}
+          {page === "brief" && <BoardBriefPage brief={boardBrief} loading={loadingBrief} error={loadError} />}
+        </Suspense>
       </main>
 
       <EvidenceDrawer target={drawer} scanId={selectedScan} onClose={() => setDrawer(null)} />

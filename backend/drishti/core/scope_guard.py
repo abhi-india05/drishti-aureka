@@ -10,6 +10,7 @@ from urllib.parse import SplitResult
 import yaml
 from sqlalchemy import desc
 from sqlalchemy.orm import Session
+from drishti.core.audit_helper import append_audit_event
 from drishti.core.models import AuditLog
 
 
@@ -62,22 +63,16 @@ class ScopeGuard:
         self.techniques = set(self.manifest.get("techniques", ["passive"]))
 
     def _log(self, action: str, target: str, technique: str, allowed: bool, reason: str):
-        last = self.db.query(AuditLog).order_by(desc(AuditLog.id)).first()
-        prev_hash = last.row_hash if last else "0" * 64
-        ts = datetime.now(timezone.utc).replace(microsecond=0)
-        payload = f"{prev_hash}|{ts.isoformat()}|{action}|{target}|{technique}|{allowed}|{reason}"
-        row_hash = hashlib.sha256(payload.encode()).hexdigest()
-        self.db.add(AuditLog(
-            ts=ts,
+        append_audit_event(
+            self.db,
             action=action,
             target=target,
             technique=technique,
             allowed=allowed,
             reason=reason,
-            prev_hash=prev_hash,
-            row_hash=row_hash,
-        ))
-        self.db.commit()
+            commit=True,
+            preserve_reason=True,
+        )
 
     @staticmethod
     def _ascii_name(host: str) -> str | None:

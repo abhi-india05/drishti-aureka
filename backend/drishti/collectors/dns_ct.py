@@ -1,8 +1,10 @@
+import logging
 import ipaddress
 import dns.query
 import dns.resolver
 import dns.zone
 from drishti.core.scope_guard import ScopeGuard, OutOfScopeError
+logger = logging.getLogger(__name__)
 from drishti.core.scoped_http import scoped_request
 
 
@@ -41,8 +43,8 @@ def discover_subdomains_lab(domain: str, guard: ScopeGuard, dns_server: str) -> 
             if fqdn in (domain, f"ns1.{domain}", f"vendor-cdn.{domain}"):
                 continue
             discovered.setdefault(fqdn, []).append({"source": "coredns_axfr", "label": label})
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug("Collector non-fatal error in %s: %s", __name__, type(exc).__name__)
 
     # 2. Mock CT log (crt.sh JSON format)
     ct_host = f"api.{domain}"
@@ -62,8 +64,8 @@ def discover_subdomains_lab(domain: str, guard: ScopeGuard, dns_server: str) -> 
                         decoys.append({"fqdn": fqdn, "issuer": entry.get("issuer_name"), "source": "ct_log"})
     except OutOfScopeError:
         raise
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug("Collector non-fatal error in %s: %s", __name__, type(exc).__name__)
 
     results = [{"fqdn": k, "sources": v} for k, v in sorted(discovered.items())]
     return results, decoys
@@ -90,8 +92,8 @@ def discover_subdomains_passive_live(domain: str, guard: ScopeGuard) -> tuple[li
                         )
     except OutOfScopeError:
         raise
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug("Collector non-fatal error in %s: %s", __name__, type(exc).__name__)
     return [{"fqdn": k, "sources": v} for k, v in sorted(discovered.items())[:25]], []
 
 
@@ -111,7 +113,8 @@ def collect_dns_records(fqdn: str, guard: ScopeGuard, dns_server: str | None = N
                 records.append({"rtype": rtype, "value": val})
                 if rtype == "A" and primary_ip is None:
                     primary_ip = val
-        except Exception:
+        except Exception as exc:
+            logger.debug("Collector skipped unreachable target in %s: %s", __name__, type(exc).__name__)
             continue
 
     # Also collect apex MX/TXT/NS on root domain so SPF/MX third parties are visible on www
