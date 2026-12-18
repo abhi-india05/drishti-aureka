@@ -1,0 +1,52 @@
+{
+  "version": "1.0.0",
+  "source": "offline_ct_dns_fixture",
+  "notice": "Cached synthetic CT and DNS lookalike observations for offline demonstration; zero live queries to external domains.",
+  "records": [
+    {
+      "fqdn": "demobank-offers.external.test",
+      "ct_observed": true,
+      "ct_issuer": "Demo Synthetic CA",
+      "ct_first_seen": "2026-11-18T08:15:00Z",
+      "dns_resolved_ip": "198.51.100.42",
+      "page_title": "Demo Bank Special Cashback Offers",
+      "brand_token_hit": true
+    },
+    {
+      "fqdn": "secure-demobank-verify.other.test",
+      "ct_observed": true,
+      "ct_issuer": "Demo Synthetic CA",
+      "ct_first_seen": "2026-12-01T14:22:00Z",
+      "dns_resolved_ip": "203.0.113.77",
+      "page_title": "Verify Your DemoBank KYC Immediately",
+      "brand_token_hit": true
+    },
+    {
+      "fqdn": "dem0bank.test",
+      "ct_observed": true,
+      "ct_issuer": "Demo Synthetic CA",
+      "ct_first_seen": "2026-12-05T11:00:00Z",
+      "dns_resolved_ip": "198.51.100.88",
+      "page_title": "Dem0Bank NetBanking Login",
+      "brand_token_hit": true
+    },
+    {
+      "fqdn": "demobank-login.example.test",
+      "ct_observed": true,
+      "ct_issuer": "Demo Synthetic CA",
+      "ct_first_seen": "2026-12-10T09:30:00Z",
+      "dns_resolved_ip": "203.0.113.91",
+      "page_title": "Demo Bank Online Sign-In",
+      "brand_token_hit": true
+    },
+    {
+      "fqdn": "unrelated-bakery.example.test",
+      "ct_observed": true,
+      "ct_issuer": "Demo Synthetic CA",
+      "ct_first_seen": "2026-10-01T00:00:00Z",
+      "dns_resolved_ip": "198.51.100.12",
+      "page_title": "Artisan Bread & Pastry",
+      "brand_token_hit": false
+    }
+  ]
+}

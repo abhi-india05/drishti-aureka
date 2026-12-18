@@ -181,6 +181,151 @@ def _m0004_p1_day2_feedback_workflow(conn: sqlite3.Connection) -> None:
         )
 
 
+def _m0005_p2_ops_workflow_tables(conn: sqlite3.Connection) -> None:
+    """Additive P2 tables for scan schedules, notifications, remediation workflows, and lookalike watch."""
+    conn.execute(
+        '''
+        CREATE TABLE IF NOT EXISTS scan_schedules (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name VARCHAR(128) NOT NULL UNIQUE,
+            mode VARCHAR(32) NOT NULL DEFAULT 'lab',
+            interval_minutes INTEGER NOT NULL DEFAULT 60,
+            enabled BOOLEAN NOT NULL DEFAULT 1,
+            next_run_at DATETIME,
+            last_run_at DATETIME,
+            last_scan_id INTEGER REFERENCES scans(id),
+            updated_by VARCHAR(64) NOT NULL DEFAULT 'admin',
+            updated_at DATETIME NOT NULL,
+            created_at DATETIME NOT NULL
+        )
+        '''
+    )
+    conn.execute("CREATE INDEX IF NOT EXISTS ix_scan_schedules_enabled ON scan_schedules(enabled)")
+    conn.execute("CREATE INDEX IF NOT EXISTS ix_scan_schedules_next_run ON scan_schedules(next_run_at)")
+
+    conn.execute(
+        '''
+        CREATE TABLE IF NOT EXISTS notification_preferences (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            channel VARCHAR(32) NOT NULL UNIQUE,
+            enabled BOOLEAN NOT NULL DEFAULT 1,
+            min_severity VARCHAR(16) NOT NULL DEFAULT 'Medium',
+            include_entity_types JSON NOT NULL DEFAULT '[]',
+            target_summary VARCHAR(255) NOT NULL DEFAULT 'In-app SecOps alert inbox',
+            updated_by VARCHAR(64) NOT NULL DEFAULT 'system',
+            updated_at DATETIME NOT NULL
+        )
+        '''
+    )
+
+    conn.execute(
+        '''
+        CREATE TABLE IF NOT EXISTS notifications (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            dedup_key VARCHAR(255) NOT NULL,
+            scan_id INTEGER REFERENCES scans(id),
+            change_event_id INTEGER REFERENCES change_events(id),
+            entity_type VARCHAR(32) NOT NULL,
+            entity_key VARCHAR(255) NOT NULL,
+            severity VARCHAR(16) NOT NULL DEFAULT 'Medium',
+            priority VARCHAR(8) NOT NULL DEFAULT 'P3',
+            title VARCHAR(255) NOT NULL,
+            summary TEXT NOT NULL DEFAULT '',
+            is_read BOOLEAN NOT NULL DEFAULT 0,
+            read_by VARCHAR(64),
+            read_at DATETIME,
+            channel VARCHAR(32) NOT NULL DEFAULT 'in_app',
+            delivery_status VARCHAR(32) NOT NULL DEFAULT 'recorded_local',
+            retry_count INTEGER NOT NULL DEFAULT 0,
+            max_retries INTEGER NOT NULL DEFAULT 3,
+            last_error TEXT NOT NULL DEFAULT '',
+            created_at DATETIME NOT NULL
+        )
+        '''
+    )
+    conn.execute("CREATE INDEX IF NOT EXISTS ix_notifications_dedup ON notifications(dedup_key)")
+    conn.execute("CREATE INDEX IF NOT EXISTS ix_notifications_is_read ON notifications(is_read)")
+    conn.execute("CREATE INDEX IF NOT EXISTS ix_notifications_severity ON notifications(severity)")
+    conn.execute("CREATE INDEX IF NOT EXISTS ix_notifications_created_at ON notifications(created_at)")
+
+    conn.execute(
+        '''
+        CREATE TABLE IF NOT EXISTS finding_remediations (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            finding_id INTEGER NOT NULL UNIQUE REFERENCES findings(id),
+            assignee VARCHAR(128) NOT NULL DEFAULT '',
+            owner_team VARCHAR(128) NOT NULL DEFAULT '',
+            status VARCHAR(32) NOT NULL DEFAULT 'open',
+            priority VARCHAR(16) NOT NULL DEFAULT 'Medium',
+            due_date DATETIME,
+            notes TEXT NOT NULL DEFAULT '',
+            evidence_note TEXT NOT NULL DEFAULT '',
+            analyst_marked_fixed_at DATETIME,
+            analyst_marked_fixed_by VARCHAR(64),
+            system_verified_at DATETIME,
+            system_verified_scan_id INTEGER REFERENCES scans(id),
+            reopened_count INTEGER NOT NULL DEFAULT 0,
+            last_reopened_at DATETIME,
+            last_reopened_scan_id INTEGER REFERENCES scans(id),
+            updated_by VARCHAR(64) NOT NULL DEFAULT 'analyst',
+            updated_at DATETIME NOT NULL,
+            created_at DATETIME NOT NULL
+        )
+        '''
+    )
+    conn.execute("CREATE INDEX IF NOT EXISTS ix_finding_remediations_status ON finding_remediations(status)")
+    conn.execute("CREATE INDEX IF NOT EXISTS ix_finding_remediations_assignee ON finding_remediations(assignee)")
+    conn.execute("CREATE INDEX IF NOT EXISTS ix_finding_remediations_due_date ON finding_remediations(due_date)")
+
+    conn.execute(
+        '''
+        CREATE TABLE IF NOT EXISTS remediation_history (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            remediation_id INTEGER NOT NULL REFERENCES finding_remediations(id),
+            finding_id INTEGER NOT NULL REFERENCES findings(id),
+            from_status VARCHAR(32) NOT NULL,
+            to_status VARCHAR(32) NOT NULL,
+            actor VARCHAR(64) NOT NULL,
+            actor_type VARCHAR(16) NOT NULL DEFAULT 'analyst',
+            note TEXT NOT NULL DEFAULT '',
+            evidence_note TEXT NOT NULL DEFAULT '',
+            scan_id INTEGER REFERENCES scans(id),
+            audit_log_id INTEGER REFERENCES audit_log(id),
+            created_at DATETIME NOT NULL
+        )
+        '''
+    )
+    conn.execute("CREATE INDEX IF NOT EXISTS ix_remediation_history_finding ON remediation_history(finding_id)")
+    conn.execute("CREATE INDEX IF NOT EXISTS ix_remediation_history_remediation ON remediation_history(remediation_id)")
+
+    conn.execute(
+        '''
+        CREATE TABLE IF NOT EXISTS lookalike_domains (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            base_domain VARCHAR(255) NOT NULL,
+            candidate_fqdn VARCHAR(255) NOT NULL UNIQUE,
+            permutation_type VARCHAR(64) NOT NULL,
+            similarity_score FLOAT NOT NULL DEFAULT 0.0,
+            source VARCHAR(64) NOT NULL DEFAULT 'offline_ct_dns_fixture',
+            ct_observed BOOLEAN NOT NULL DEFAULT 0,
+            dns_resolved_ip VARCHAR(64),
+            evidence JSON NOT NULL DEFAULT '{}',
+            confidence FLOAT NOT NULL DEFAULT 0.0,
+            status VARCHAR(32) NOT NULL DEFAULT 'unreviewed',
+            analyst_note TEXT NOT NULL DEFAULT '',
+            reviewed_by VARCHAR(64),
+            reviewed_at DATETIME,
+            first_seen_scan INTEGER REFERENCES scans(id),
+            last_seen_scan INTEGER REFERENCES scans(id),
+            audit_log_id INTEGER REFERENCES audit_log(id),
+            created_at DATETIME NOT NULL
+        )
+        '''
+    )
+    conn.execute("CREATE INDEX IF NOT EXISTS ix_lookalike_domains_base ON lookalike_domains(base_domain)")
+    conn.execute("CREATE INDEX IF NOT EXISTS ix_lookalike_domains_status ON lookalike_domains(status)")
+
+
 # Pin canonical Day-1 definition hashes so legacy Day-1 DBs pass ONLY while code is unmodified.
 _M1_DEF_HASH = hashlib.sha256(_canonical_source(_m0001_p0_baseline).encode("utf-8")).hexdigest()
 _M2_DEF_HASH = hashlib.sha256(_canonical_source(_m0002_p1_feedback_and_models).encode("utf-8")).hexdigest()
@@ -209,6 +354,7 @@ MIGRATIONS: tuple[Migration, ...] = (
         expected_definition_hash=_M3_DEF_HASH,
     ),
     Migration(4, "p1_day2_feedback_workflow", _m0004_p1_day2_feedback_workflow),
+    Migration(5, "p2_ops_workflow_tables", _m0005_p2_ops_workflow_tables),
 )
 
 

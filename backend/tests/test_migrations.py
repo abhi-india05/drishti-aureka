@@ -186,8 +186,8 @@ def test_legacy_day1_volume_upgrades_to_v4_without_rewriting_history(tmp_path: P
         conn.commit()
 
         res = run_sqlite_migrations(conn, db_path=db_file, create_backup=True)
-        assert res["applied"] == ["0004_p1_day2_feedback_workflow"]
-        assert res["current_version"] == 4
+        assert res["applied"] == ["0004_p1_day2_feedback_workflow", "0005_p2_ops_workflow_tables"]
+        assert res["current_version"] == MIGRATIONS[-1].version
         # Historical checksum is preserved verbatim (never silently rewritten)
         stored_v1 = conn.execute("SELECT checksum FROM schema_migrations WHERE version=1").fetchone()[0]
         assert stored_v1 == _legacy_v1_checksum(1, "p0_baseline")
@@ -292,5 +292,30 @@ def test_default_engine_build_still_applies_migrations(tmp_path: Path):
         with sqlite3.connect(str(db_file)) as conn:
             versions = [r[0] for r in conn.execute("SELECT version FROM schema_migrations ORDER BY version").fetchall()]
         assert versions == [m.version for m in MIGRATIONS]
+    finally:
+        engine.dispose()
+
+
+def test_migration_v5_creates_p2_operational_tables_with_foreign_keys(tmp_path: Path):
+    db_file = tmp_path / "p2_v5.db"
+    engine = build_engine(f"sqlite:///{db_file}")
+    try:
+        with sqlite3.connect(str(db_file)) as conn:
+            conn.execute("PRAGMA foreign_keys=ON;")
+            tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+            assert {
+                "scan_schedules",
+                "notification_preferences",
+                "notifications",
+                "finding_remediations",
+                "remediation_history",
+                "lookalike_domains",
+            }.issubset(tables)
+            # Foreign key integrity enforced on finding_remediations -> findings(id)
+            with pytest.raises(sqlite3.IntegrityError):
+                conn.execute(
+                    "INSERT INTO finding_remediations (finding_id, status, updated_at, created_at) "
+                    "VALUES (999999, 'open', '2026-12-15T00:00:00Z', '2026-12-15T00:00:00Z')"
+                )
     finally:
         engine.dispose()

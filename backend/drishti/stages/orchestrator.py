@@ -18,6 +18,9 @@ from drishti.stages import (
     s06_risk_paths,
     s08_diff,
 )
+from drishti.services.lookalike_service import sync_lookalike_domains_for_scan
+from drishti.services.notification_service import generate_notifications_for_scan
+from drishti.services.remediation_service import reconcile_remediations_after_scan
 from drishti.stages.context import ScanContext
 
 logger = logging.getLogger(__name__)
@@ -36,6 +39,37 @@ def _check_lifecycle(ctx: ScanContext, stage_name: str) -> None:
         raise ScanCancelledError(f"Scan #{ctx.scan_id} cancelled before stage {stage_name}.")
     if ctx.deadline_monotonic is not None and time.monotonic() > ctx.deadline_monotonic:
         raise ScanTimeoutError(f"Scan #{ctx.scan_id} exceeded timeout before stage {stage_name}.")
+
+
+def _retire_findings_for_gone_assets(db: Session, scan_id: int) -> int:
+    """Retires asset-scoped findings whose asset disappeared from this scan.
+
+    ``s02_attribute_env`` only iterates *active* assets, and unlike CVE/JS findings
+    (retired by ``s04_tech_cve``), asset-derived findings such as ``exposed_nonprod``
+    were never retired. They therefore stayed ``status="active"`` after the host was
+    decommissioned, were snapshotted as still-applicable observations, and blocked
+    remediation reconciliation from ever verifying the fix.
+
+    Findings are only retired when their owning asset is ``gone`` - never on the
+    basis of the finding merely being absent for an asset that is still active.
+    """
+    gone_asset_ids = {
+        a.id for a in db.query(Asset).filter(Asset.status == "gone").all()
+    }
+    if not gone_asset_ids:
+        return 0
+
+    stale = (
+        db.query(Finding)
+        .filter(Finding.status == "active", Finding.asset_id.in_(gone_asset_ids))
+        .all()
+    )
+    for finding in stale:
+        finding.status = "gone"
+        finding.last_seen_scan = scan_id
+    if stale:
+        db.commit()
+    return len(stale)
 
 
 def _persist_scan_observations(db: Session, scan_id: int) -> None:
@@ -143,9 +177,16 @@ def run_full_scan(
         s06_risk_paths.run(ctx)
 
         _check_lifecycle(ctx, "persist_observations")
+        _retire_findings_for_gone_assets(db, scan_id)
         _persist_scan_observations(db, scan_id)
+        _check_lifecycle(ctx, "lookalike_watch")
+        ctx.stats["lookalikes_tracked"] = sync_lookalike_domains_for_scan(
+            db, scan_id=scan_id, authorized_domains=list(guard.domains), cache_dir=cfg.cache_dir
+        )
         _check_lifecycle(ctx, "s08_diff")
         s08_diff.run(ctx)
+        ctx.stats["remediation_reconciliation"] = reconcile_remediations_after_scan(db, scan_id)
+        ctx.stats["notifications_generated"] = generate_notifications_for_scan(db, scan_id)
 
         ctx.stats["duration_sec"] = round(time.perf_counter() - t0, 2)
         scan = db.get(Scan, scan_id) or scan

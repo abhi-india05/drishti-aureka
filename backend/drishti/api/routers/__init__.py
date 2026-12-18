@@ -12,8 +12,13 @@ from drishti.api.routers import (
     graph,
     health,
     infrastructure,
+    lookalikes,
+    notifications,
     overview,
+    query,
+    remediations,
     scans,
+    schedules,
     technologies,
     third_parties,
     vulnerabilities,
@@ -22,6 +27,7 @@ from drishti.api.routers import (
 ALL_ROUTERS = (
     health.router,
     scans.router,
+    schedules.router,
     overview.router,
     assets.router,
     infrastructure.router,
@@ -36,6 +42,10 @@ ALL_ROUTERS = (
     board_brief.router,
     benchmarks.router,
     audit.router,
+    notifications.router,
+    remediations.router,
+    lookalikes.router,
+    query.router,
 )
 
 __all__ = ["ALL_ROUTERS"]

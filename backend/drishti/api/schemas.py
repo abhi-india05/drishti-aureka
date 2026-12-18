@@ -13,7 +13,7 @@ SORT_DIRECTIONS = Literal["asc", "desc"]
 class ScanRequest(BaseModel):
     mode: Literal["lab", "passive_live", "fixture"] = "lab"
     fixture_extra_forgotten: bool = False
-    wait: bool = True  # True -> synchronous 200 (default); False -> background worker 202 Accepted
+    wait: bool = True
 
 
 class FeedbackRequest(BaseModel):
@@ -38,6 +38,53 @@ class FeedbackReviewRequest(BaseModel):
 class RetrainRequest(BaseModel):
     reviewer: str = Field(default="analyst", max_length=64)
     min_feedback_samples: int = Field(default=DEFAULT_MIN_FEEDBACK_FOR_RETRAIN, ge=1, le=100)
-    # SEC-11 fix: callers may request STRICTER thresholds but can NEVER weaken PRD M2/M11 floors
     min_f1: float = Field(default=PRD_MIN_ATTRIBUTION_F1, ge=PRD_MIN_ATTRIBUTION_F1, le=1.0)
     max_ece: float = Field(default=PRD_MAX_CALIBRATION_ECE, ge=0.0, le=PRD_MAX_CALIBRATION_ECE)
+
+
+class ScheduleCreateRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=128)
+    mode: Literal["lab", "passive_live", "fixture"] = "lab"
+    interval_minutes: int = Field(default=60, ge=1, le=10080)
+    enabled: bool = True
+
+
+class ScheduleUpdateRequest(BaseModel):
+    mode: Literal["lab", "passive_live", "fixture"] | None = None
+    interval_minutes: int | None = Field(default=None, ge=1, le=10080)
+    enabled: bool | None = None
+
+
+class NotificationReadRequest(BaseModel):
+    is_read: bool = True
+
+
+class NotificationPreferenceUpdateRequest(BaseModel):
+    enabled: bool = True
+    min_severity: Literal["Low", "Medium", "High", "Critical"] = "Medium"
+    include_entity_types: list[str] = Field(default_factory=list, max_length=20)
+    target_summary: str | None = Field(default=None, max_length=255)
+
+
+class RemediationUpsertRequest(BaseModel):
+    assignee: str | None = Field(default=None, max_length=128)
+    owner_team: str | None = Field(default=None, max_length=128)
+    status: str | None = Field(default=None, max_length=32)
+    priority: Literal["Critical", "High", "Medium", "Low"] | None = None
+    due_date: str | None = Field(default=None, max_length=64)
+    notes: str | None = Field(default=None, max_length=2000)
+    evidence_note: str | None = Field(default=None, max_length=2000)
+    actor: str = Field(default="analyst", max_length=64)
+
+
+class LookalikeReviewRequest(BaseModel):
+    status: Literal["unreviewed", "benign", "confirmed_threat", "monitoring"]
+    note: str = Field(default="", max_length=500)
+    reviewer: str = Field(default="analyst", max_length=64)
+
+
+class NaturalLanguageQueryRequest(BaseModel):
+    question: str = Field(min_length=1, max_length=400)
+    scan_id: int | None = None
+    scan: int | None = None
+    limit: int = Field(default=50, ge=1, le=100)

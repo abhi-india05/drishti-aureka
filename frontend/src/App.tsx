@@ -1,5 +1,6 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useState } from "react";
-import { Radar, Play, RefreshCw, PlusCircle, History, ChevronLeft, ChevronRight, RotateCcw, KeyRound } from "lucide-react";
+import { Radar, Play, RefreshCw, PlusCircle, History, ChevronLeft, ChevronRight, RotateCcw, KeyRound, Bell } from "lucide-react";
+import { NlQueryBar } from "./components/NlQueryBar";
 import { ApiError, api, getStoredApiToken, setStoredApiToken } from "./api/client";
 import { EvidenceDrawer, EvidenceTarget } from "./components/EvidenceDrawer";
 import { OverviewPage } from "./pages/OverviewPage";
@@ -9,8 +10,9 @@ const VulnerabilitiesPage = lazy(() => import("./pages/VulnerabilitiesPage").the
 const GraphPage = lazy(() => import("./pages/GraphPage").then((m) => ({ default: m.GraphPage })));
 const BenchmarksAuditPage = lazy(() => import("./pages/BenchmarksAuditPage").then((m) => ({ default: m.BenchmarksAuditPage })));
 const BoardBriefPage = lazy(() => import("./pages/BoardBriefPage").then((m) => ({ default: m.BoardBriefPage })));
+const OperationsPage = lazy(() => import("./pages/OperationsPage").then((m) => ({ default: m.OperationsPage })));
 
-type Page = "overview" | "inventory" | "vulns" | "graph" | "bench" | "brief";
+type Page = "overview" | "inventory" | "vulns" | "graph" | "bench" | "brief" | "ops";
 
 export default function App() {
   const [page, setPage] = useState<Page>("overview");
@@ -32,6 +34,7 @@ export default function App() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [authRequired, setAuthRequired] = useState(false);
   const [tokenInput, setTokenInput] = useState(() => getStoredApiToken());
+  const [unreadAlerts, setUnreadAlerts] = useState(0);
 
   const completedScansAsc = useMemo(() => {
     return scans
@@ -80,6 +83,7 @@ export default function App() {
       setBoardBrief(bb);
       setBench(bn);
       setAudit(au);
+      api.getNotifications({ limit: 1 }).then((n) => setUnreadAlerts(n.unread_count || 0)).catch(() => {});
     } catch (e: any) {
       if (e instanceof ApiError && (e.status === 401 || e.status === 403)) {
         setAuthRequired(true);
@@ -192,6 +196,19 @@ export default function App() {
             )}
 
             <button
+              onClick={() => setPage("ops")}
+              aria-label="Open security alerts"
+              className="relative inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 hover:border-cyan-500/50 text-xs text-slate-200"
+            >
+              <Bell className="w-3.5 h-3.5 text-cyan-400" />
+              {unreadAlerts > 0 && (
+                <span data-testid="unread-alert-badge" className="px-1.5 py-0.2 rounded-full bg-red-600 text-white text-[10px] font-bold">
+                  {unreadAlerts}
+                </span>
+              )}
+            </button>
+
+            <button
               disabled={scanning}
               onClick={() => runScan("lab")}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 disabled:opacity-50 text-xs font-semibold"
@@ -235,7 +252,8 @@ export default function App() {
             ["vulns", "3. Vulnerabilities & CVE Funnel"],
             ["graph", "4. Attack Surface Graph"],
             ["bench", "5. Drishti Bench & Audit"],
-            ["brief", "6. Board Brief"]
+            ["brief", "6. Board Brief"],
+            ["ops", unreadAlerts > 0 ? `7. Ops & Alerts (${unreadAlerts})` : "7. Ops & Alerts"]
           ].map(([k, lbl]) => (
             <button
               key={k}
@@ -271,6 +289,7 @@ export default function App() {
             {loadError}
           </div>
         )}
+        {page !== "brief" && <NlQueryBar scanId={selectedScan} />}
         {page === "overview" && <OverviewPage data={overview} onInspect={setDrawer} />}
         <Suspense fallback={<div className="p-6 text-xs text-slate-400">Loading view...</div>}>
           {page === "inventory" && (
@@ -289,6 +308,7 @@ export default function App() {
           {page === "graph" && <GraphPage graphData={graphData} onInspect={setDrawer} />}
           {page === "bench" && <BenchmarksAuditPage bench={bench} audit={audit} />}
           {page === "brief" && <BoardBriefPage brief={boardBrief} loading={loadingBrief} error={loadError} />}
+          {page === "ops" && <OperationsPage scans={scans} onAlertsChanged={() => api.getNotifications({ limit: 1 }).then((n) => setUnreadAlerts(n.unread_count || 0)).catch(() => {})} />}
         </Suspense>
       </main>
 

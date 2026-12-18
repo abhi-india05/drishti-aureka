@@ -266,3 +266,120 @@ class AttributionModelVersion(Base):
     rejection_reason: Mapped[str] = mapped_column(Text, default="")
     is_active: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
     audit_log_id: Mapped[Optional[int]] = mapped_column(ForeignKey("audit_log.id"), nullable=True)
+
+
+class ScanSchedule(Base):
+    """Configurable recurring scan schedule (Work Package A)."""
+    __tablename__ = "scan_schedules"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    name: Mapped[str] = mapped_column(String(128), unique=True)
+    mode: Mapped[str] = mapped_column(String(32), default="lab")
+    interval_minutes: Mapped[int] = mapped_column(Integer, default=60)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
+    next_run_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, index=True)
+    last_run_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    last_scan_id: Mapped[Optional[int]] = mapped_column(ForeignKey("scans.id"), nullable=True)
+    updated_by: Mapped[str] = mapped_column(String(64), default="admin")
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class NotificationPreference(Base):
+    """Configurable alerting channel preferences and integration boundaries (Work Package B)."""
+    __tablename__ = "notification_preferences"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    channel: Mapped[str] = mapped_column(String(32), unique=True)  # in_app | email_stub | webhook_stub | siem_stub
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    min_severity: Mapped[str] = mapped_column(String(16), default="Medium")  # Critical | High | Medium | Low
+    include_entity_types: Mapped[list] = mapped_column(JSON, default=list)
+    target_summary: Mapped[str] = mapped_column(String(255), default="In-app SecOps alert inbox")
+    updated_by: Mapped[str] = mapped_column(String(64), default="system")
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class Notification(Base):
+    """Deduplicated security monitoring alert with read/unread & delivery retry tracking (Work Package B)."""
+    __tablename__ = "notifications"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    dedup_key: Mapped[str] = mapped_column(String(255), index=True)
+    scan_id: Mapped[Optional[int]] = mapped_column(ForeignKey("scans.id"), nullable=True, index=True)
+    change_event_id: Mapped[Optional[int]] = mapped_column(ForeignKey("change_events.id"), nullable=True)
+    entity_type: Mapped[str] = mapped_column(String(32), index=True)
+    entity_key: Mapped[str] = mapped_column(String(255))
+    severity: Mapped[str] = mapped_column(String(16), default="Medium", index=True)
+    priority: Mapped[str] = mapped_column(String(8), default="P3")  # P1 | P2 | P3 | P4
+    title: Mapped[str] = mapped_column(String(255))
+    summary: Mapped[str] = mapped_column(Text, default="")
+    is_read: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
+    read_by: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    read_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    channel: Mapped[str] = mapped_column(String(32), default="in_app")
+    delivery_status: Mapped[str] = mapped_column(String(32), default="recorded_local", index=True)
+    retry_count: Mapped[int] = mapped_column(Integer, default=0)
+    max_retries: Mapped[int] = mapped_column(Integer, default=3)
+    last_error: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
+
+
+class FindingRemediation(Base):
+    """Remediation ownership, SLA tracking, analyst fix claim, and scan verification state (Work Package C)."""
+    __tablename__ = "finding_remediations"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    finding_id: Mapped[int] = mapped_column(ForeignKey("findings.id"), unique=True, index=True)
+    assignee: Mapped[str] = mapped_column(String(128), default="", index=True)
+    owner_team: Mapped[str] = mapped_column(String(128), default="")
+    status: Mapped[str] = mapped_column(String(32), default="open", index=True)
+    priority: Mapped[str] = mapped_column(String(16), default="Medium")  # Critical | High | Medium | Low
+    due_date: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, index=True)
+    notes: Mapped[str] = mapped_column(Text, default="")
+    evidence_note: Mapped[str] = mapped_column(Text, default="")
+    analyst_marked_fixed_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    analyst_marked_fixed_by: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    system_verified_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    system_verified_scan_id: Mapped[Optional[int]] = mapped_column(ForeignKey("scans.id"), nullable=True)
+    reopened_count: Mapped[int] = mapped_column(Integer, default=0)
+    last_reopened_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    last_reopened_scan_id: Mapped[Optional[int]] = mapped_column(ForeignKey("scans.id"), nullable=True)
+    updated_by: Mapped[str] = mapped_column(String(64), default="analyst")
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class RemediationHistory(Base):
+    """Immutable state-transition history for finding remediation & scan verification (Work Package C)."""
+    __tablename__ = "remediation_history"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    remediation_id: Mapped[int] = mapped_column(ForeignKey("finding_remediations.id"), index=True)
+    finding_id: Mapped[int] = mapped_column(ForeignKey("findings.id"), index=True)
+    from_status: Mapped[str] = mapped_column(String(32))
+    to_status: Mapped[str] = mapped_column(String(32))
+    actor: Mapped[str] = mapped_column(String(64))
+    actor_type: Mapped[str] = mapped_column(String(16), default="analyst")  # analyst | system
+    note: Mapped[str] = mapped_column(Text, default="")
+    evidence_note: Mapped[str] = mapped_column(Text, default="")
+    scan_id: Mapped[Optional[int]] = mapped_column(ForeignKey("scans.id"), nullable=True)
+    audit_log_id: Mapped[Optional[int]] = mapped_column(ForeignKey("audit_log.id"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
+
+
+class LookalikeDomain(Base):
+    """Offline/authorized CT & DNS lookalike-domain watch record with analyst review (Work Package G)."""
+    __tablename__ = "lookalike_domains"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    base_domain: Mapped[str] = mapped_column(String(255), index=True)
+    candidate_fqdn: Mapped[str] = mapped_column(String(255), unique=True, index=True)
+    permutation_type: Mapped[str] = mapped_column(String(64))
+    similarity_score: Mapped[float] = mapped_column(Float, default=0.0)
+    source: Mapped[str] = mapped_column(String(64), default="offline_ct_dns_fixture")
+    ct_observed: Mapped[bool] = mapped_column(Boolean, default=False)
+    dns_resolved_ip: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    evidence: Mapped[dict] = mapped_column(JSON, default=dict)
+    confidence: Mapped[float] = mapped_column(Float, default=0.0)
+    status: Mapped[str] = mapped_column(String(32), default="unreviewed", index=True)
+    analyst_note: Mapped[str] = mapped_column(Text, default="")
+    reviewed_by: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    reviewed_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    first_seen_scan: Mapped[Optional[int]] = mapped_column(ForeignKey("scans.id"), nullable=True)
+    last_seen_scan: Mapped[Optional[int]] = mapped_column(ForeignKey("scans.id"), nullable=True)
+    audit_log_id: Mapped[Optional[int]] = mapped_column(ForeignKey("audit_log.id"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)

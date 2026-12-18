@@ -111,6 +111,12 @@ class Settings:
     scan_timeout_sec: int = field(
         default_factory=lambda: _env_int("DRISHTI_SCAN_TIMEOUT_SEC", 600, minimum=5)
     )
+    scheduler_enabled: bool = field(
+        default_factory=lambda: _env_bool("DRISHTI_SCHEDULER_ENABLED", False)
+    )
+    scheduler_poll_sec: int = field(
+        default_factory=lambda: _env_int("DRISHTI_SCHEDULER_POLL_SEC", 30, minimum=1)
+    )
     log_level: str = field(
         default_factory=lambda: _env_str("DRISHTI_LOG_LEVEL", "INFO")
     )

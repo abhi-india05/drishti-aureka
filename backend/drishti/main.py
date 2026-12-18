@@ -23,6 +23,7 @@ from drishti.core.config import Settings, get_settings
 from drishti.core.db import get_db, get_session_factory
 from drishti.core.logging_config import configure_logging
 from drishti.core.recovery import reconcile_interrupted_scans
+from drishti.services.scheduler_service import start_background_scheduler, stop_background_scheduler
 from drishti.services.temporal import (
     _active_at_scan,
     _resolve_scan_param,
@@ -59,7 +60,12 @@ async def _lifespan(_app: FastAPI):
                 )
         except Exception as exc:  # never block startup on recovery
             logger.warning("Startup scan reconciliation skipped (%s): %s", type(exc).__name__, exc)
-    yield
+    if cfg.scheduler_enabled and _should_reconcile_on_startup():
+        start_background_scheduler()
+    try:
+        yield
+    finally:
+        stop_background_scheduler()
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:

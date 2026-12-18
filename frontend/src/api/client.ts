@@ -188,5 +188,76 @@ export const api = {
     return req<any>(`/board-brief${suffix}`);
   },
   getBench: () => req<any>("/bench"),
+  compareScans: (scanA: number, scanB: number) =>
+    req<any>(`/scans/compare?scan_a=${scanA}&scan_b=${scanB}`),
+  listSchedules: () => req<any[]>("/schedules"),
+  createSchedule: (payload: { name: string; mode: string; interval_minutes: number; enabled: boolean }) =>
+    req<any>("/schedules", { method: "POST", body: JSON.stringify(payload) }),
+  updateSchedule: (id: number, payload: { mode?: string; interval_minutes?: number; enabled?: boolean }) =>
+    req<any>(`/schedules/${id}`, { method: "PATCH", body: JSON.stringify(payload) }),
+  deleteSchedule: (id: number) => req<any>(`/schedules/${id}`, { method: "DELETE" }),
+  triggerSchedule: (id: number, wait = false) =>
+    req<any>(`/schedules/${id}/trigger?wait=${wait}`, { method: "POST" }),
+  getNotifications: (params?: { is_read?: boolean; severity?: string; limit?: number; offset?: number }) => {
+    const qs = new URLSearchParams();
+    if (params?.is_read !== undefined) qs.set("is_read", String(params.is_read));
+    if (params?.severity) qs.set("severity", params.severity);
+    if (params?.limit !== undefined) qs.set("limit", String(params.limit));
+    if (params?.offset !== undefined) qs.set("offset", String(params.offset));
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return req<{ items: any[]; total: number; unread_count: number; limit: number; offset: number }>(`/notifications${suffix}`);
+  },
+  markNotificationRead: (id: number, isRead = true) =>
+    req<any>(`/notifications/${id}/read`, { method: "PATCH", body: JSON.stringify({ is_read: isRead }) }),
+  markAllNotificationsRead: () =>
+    req<any>("/notifications/read-all", { method: "POST" }),
+  retryNotification: (id: number) =>
+    req<any>(`/notifications/${id}/retry`, { method: "POST" }),
+  getNotificationPreferences: () => req<any[]>("/notifications/preferences"),
+  updateNotificationPreference: (
+    channel: string,
+    payload: { enabled: boolean; min_severity: string; include_entity_types: string[]; target_summary?: string }
+  ) =>
+    req<any>(`/notifications/preferences/${channel}`, { method: "PUT", body: JSON.stringify(payload) }),
+  getRemediations: (params?: { status?: string; assignee?: string; priority?: string }) => {
+    const qs = new URLSearchParams();
+    if (params?.status) qs.set("status", params.status);
+    if (params?.assignee) qs.set("assignee", params.assignee);
+    if (params?.priority) qs.set("priority", params.priority);
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return req<{ items: any[]; total: number }>(`/remediations${suffix}`);
+  },
+  getRemediationSummary: () => req<any>("/remediations/summary"),
+  upsertRemediation: (
+    findingId: number,
+    payload: {
+      assignee?: string;
+      owner_team?: string;
+      status?: string;
+      priority?: string;
+      due_date?: string;
+      notes?: string;
+      evidence_note?: string;
+    }
+  ) =>
+    req<any>(`/remediations/${findingId}`, { method: "PUT", body: JSON.stringify(payload) }),
+  getRemediationHistory: (findingId: number) => req<any[]>(`/remediations/${findingId}/history`),
+  getVendorHistory: (vendorId: number) => req<any>(`/third-parties/${vendorId}/history`),
+  getLookalikes: (params?: { status?: string; min_similarity?: number }) => {
+    const qs = new URLSearchParams();
+    if (params?.status) qs.set("status", params.status);
+    if (params?.min_similarity !== undefined) qs.set("min_similarity", String(params.min_similarity));
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return req<any>(`/lookalikes${suffix}`);
+  },
+  getDnsHygiene: () => req<any>("/lookalikes/dns-hygiene"),
+  reviewLookalike: (id: number, status: "benign" | "confirmed_threat" | "monitoring" | "unreviewed", note = "") =>
+    req<any>(`/lookalikes/${id}/review`, { method: "PATCH", body: JSON.stringify({ status, note }) }),
+  getQuerySchema: () => req<any>("/query/schema"),
+  runNlQuery: (question: string, scanId?: number, limit = 50) =>
+    req<any>("/query", {
+      method: "POST",
+      body: JSON.stringify({ question, ...(scanId !== undefined ? { scan_id: scanId } : {}), limit })
+    }),
   getAudit: () => req<any>("/audit")
 };

@@ -13,6 +13,7 @@ from drishti.services.scan_service import (
     start_scan_async,
     start_scan_sync,
 )
+from drishti.services.scheduler_service import compare_scans_payload
 from drishti.services.temporal import resolve_scan_param, validate_completed_scan
 
 router = APIRouter(tags=["scans"])
@@ -50,6 +51,16 @@ def list_scans(
     _principal: AuthenticatedPrincipal = require_role("viewer"),
 ):
     return list_scans_payload(db, status=status, order=order)
+
+
+@router.get("/scans/compare")
+def compare_scans(
+    scan_a: int = Query(...),
+    scan_b: int = Query(...),
+    db: Session = Depends(get_db),
+    _principal: AuthenticatedPrincipal = require_role("viewer"),
+):
+    return compare_scans_payload(db, scan_a_id=scan_a, scan_b_id=scan_b)
 
 
 @router.get("/scans/{scan_id}")
