@@ -190,6 +190,8 @@ def test_legacy_day1_volume_upgrades_to_v4_without_rewriting_history(tmp_path: P
             "0004_p1_day2_feedback_workflow",
             "0005_p2_ops_workflow_tables",
             "0006_v1_1_hardening_leases_and_constraints",
+            "0007_v1_2_threat_intelligence_foundation",
+            "0008_v1_3_sbom_and_integrations",
         ]
         assert res["current_version"] == MIGRATIONS[-1].version
         # Historical checksum is preserved verbatim (never silently rewritten)

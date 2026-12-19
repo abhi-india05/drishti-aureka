@@ -173,6 +173,7 @@ def start_background_scheduler(settings: Settings | None = None) -> None:
                     factory = get_session_factory(cfg.db_url)
                     with factory() as db:
                         run_due_schedules_once(db, cfg, owner_id=owner_id)
+                        run_due_threat_feeds_once(db, cfg, owner_id=owner_id)
                 except Exception as exc:
                     logger.warning("Scheduler tick failed: %s", type(exc).__name__)
             _SCHEDULER_STOP.wait(timeout=max(5, int(cfg.scheduler_poll_sec)))
@@ -251,3 +252,39 @@ def compare_scans_payload(db: Session, *, scan_a_id: int, scan_b_id: int) -> dic
         "findings_resolved": sorted(fkeys_a - fkeys_b),
         "vendor_risk_changes": vendor_deltas,
     }
+
+def run_due_threat_feeds_once(
+    db: Session,
+    settings: Settings,
+    *,
+    owner_id: str | None = None,
+) -> list[str]:
+    """Syncs due enabled Threat Intelligence feeds ONLY under the v1.1 single-owner SchedulerLease."""
+    from drishti.services.threat_intel_ingestion import ensure_default_feed_sources, sync_feed_source
+    from drishti.services.threat_intel_service import correlate_threat_intelligence
+
+    worker = owner_id or make_worker_id("scheduler")
+    if not try_acquire_scheduler_lease(db, owner_id=worker, ttl_sec=settings.scheduler_lease_ttl_sec):
+        return []
+
+    now = datetime.now(timezone.utc)
+    synced: list[str] = []
+    sources = ensure_default_feed_sources(db, settings)
+    for src in sources:
+        if not src.enabled:
+            continue
+        last_try = src.last_attempt_at
+        if last_try is not None:
+            if last_try.tzinfo is None:
+                last_try = last_try.replace(tzinfo=timezone.utc)
+            if (now - last_try) < timedelta(minutes=max(15, int(src.sync_interval_minutes or 360))):
+                continue
+        sync_feed_source(db, src.source_key, settings=settings, trigger_mode="scheduled", actor=f"scheduler:{worker}")
+        synced.append(src.source_key)
+
+    if synced:
+        try:
+            correlate_threat_intelligence(db, settings=settings)
+        except Exception as exc:
+            logger.warning("Scheduled threat-intel correlation failed non-fatally: %s", type(exc).__name__)
+    return synced

@@ -11,8 +11,10 @@ const GraphPage = lazy(() => import("./pages/GraphPage").then((m) => ({ default:
 const BenchmarksAuditPage = lazy(() => import("./pages/BenchmarksAuditPage").then((m) => ({ default: m.BenchmarksAuditPage })));
 const BoardBriefPage = lazy(() => import("./pages/BoardBriefPage").then((m) => ({ default: m.BoardBriefPage })));
 const OperationsPage = lazy(() => import("./pages/OperationsPage").then((m) => ({ default: m.OperationsPage })));
+const ThreatIntelPage = lazy(() => import("./pages/ThreatIntelPage").then((m) => ({ default: m.ThreatIntelPage })));
+const SbomPage = lazy(() => import("./pages/SbomPage").then((m) => ({ default: m.SbomPage })));
 
-type Page = "overview" | "inventory" | "vulns" | "graph" | "bench" | "brief" | "ops";
+type Page = "overview" | "inventory" | "vulns" | "graph" | "bench" | "brief" | "ops" | "ti" | "sbom";
 
 export default function App() {
   const [page, setPage] = useState<Page>("overview");
@@ -253,7 +255,9 @@ export default function App() {
             ["graph", "4. Attack Surface Graph"],
             ["bench", "5. Drishti Bench & Audit"],
             ["brief", "6. Board Brief"],
-            ["ops", unreadAlerts > 0 ? `7. Ops & Alerts (${unreadAlerts})` : "7. Ops & Alerts"]
+            ["ops", unreadAlerts > 0 ? `7. Ops & Alerts (${unreadAlerts})` : "7. Ops & Alerts"],
+            ["ti", "8. Threat Intel"],
+            ["sbom", "9. SBOM & Supply Chain"]
           ].map(([k, lbl]) => (
             <button
               key={k}
@@ -309,6 +313,8 @@ export default function App() {
           {page === "bench" && <BenchmarksAuditPage bench={bench} audit={audit} />}
           {page === "brief" && <BoardBriefPage brief={boardBrief} loading={loadingBrief} error={loadError} />}
           {page === "ops" && <OperationsPage scans={scans} onAlertsChanged={() => api.getNotifications({ limit: 1 }).then((n) => setUnreadAlerts(n.unread_count || 0)).catch(() => {})} />}
+          {page === "ti" && <ThreatIntelPage />}
+          {page === "sbom" && <SbomPage />}
         </Suspense>
       </main>
 

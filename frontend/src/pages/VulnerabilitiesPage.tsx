@@ -133,8 +133,27 @@ export function VulnerabilitiesPage({
                       )}
                     </td>
                     <td className="font-mono">
-                      {v.cvss ? `${v.cvss} / ${(v.epss * 100).toFixed(0)}%` : "-"}
-                      {v.kev && <span className="ml-1.5 px-1.5 py-0.5 rounded bg-red-600 text-white text-[10px] font-bold">KEV</span>}
+                      <div>
+                        {v.cvss ? `${v.cvss} / ${(v.epss * 100).toFixed(0)}%` : "-"}
+                        {v.kev && (
+                          <span
+                            title={v.kev_context ? `CISA KEV (${v.kev_context.date_added || "listed"}) · Ransomware: ${v.kev_context.known_ransomware_use} · ${v.kev_context.required_action}` : "Listed in CISA KEV catalog"}
+                            className="ml-1.5 px-1.5 py-0.5 rounded bg-red-600 text-white text-[10px] font-bold"
+                          >
+                            KEV
+                          </span>
+                        )}
+                      </div>
+                      {v.kev_context && (
+                        <div className="text-[10px] text-amber-300 mt-0.5">
+                          KEV {v.kev_context.date_added || ""}{v.kev_context.known_ransomware_use === "Known" ? " · Ransomware" : ""}
+                        </div>
+                      )}
+                      {v.threat_match_count > 0 && (
+                        <div className="text-[10px] text-cyan-300 mt-0.5">
+                          {v.threat_match_count} TI match(es)
+                        </div>
+                      )}
                     </td>
                     <td><VerdictBadge verdict={v.verdict} /></td>
                     <td><SeverityBadge severity={v.severity} score={v.risk_score} /></td>

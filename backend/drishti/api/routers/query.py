@@ -5,7 +5,7 @@ from drishti.api.auth import AuthenticatedPrincipal, require_role
 from drishti.api.dependencies import get_db
 from drishti.api.schemas import NaturalLanguageQueryRequest
 from drishti.core.models import (
-    ApiEndpoint, Asset, ChangeEvent, Dependency, Finding, LookalikeDomain, Scan, Technology,
+    ApiEndpoint, Asset, ChangeEvent, Dependency, Finding, LookalikeDomain, SbomComponent, Scan, Technology, ThirdParty, ThreatMatch,
 )
 from drishti.engines.nl_query import (
     QueryValidationError,
@@ -124,6 +124,14 @@ def run_natural_language_query(
             {"id": c.id, "scan_id": c.scan_id, "entity_type": c.entity_type, "entity_key": c.entity_key, "event_type": c.event_type, "significance": c.significance, "risk_delta": float(c.risk_delta or 0.0), "diff": c.diff or {}}
             for c in q_ch.order_by(ChangeEvent.id.desc()).all()
         ]
+    elif parsed.entity == 'sbom_component':
+        vmap = {v.id: v.name for v in db.query(ThirdParty).all()}
+        amap = {a.id: a.fqdn for a in db.query(Asset).all()}
+        records = [{'id': sc.id, 'name': sc.name, 'version': sc.version, 'ecosystem': sc.ecosystem, 'dependency_depth': sc.dependency_depth, 'license_id': sc.license_id, 'license_policy_risk': sc.license_policy_risk, 'is_typosquat_suspect': bool(sc.is_typosquat_suspect), 'has_vulns': bool(sc.vuln_ids), 'vuln_ids': sc.vuln_ids, 'risk_score': float(sc.risk_score or 0.0), 'asset': amap.get(sc.asset_id, '') if sc.asset_id else '', 'vendor': vmap.get(sc.third_party_id, '') if sc.third_party_id else ''} for sc in db.query(SbomComponent).order_by(SbomComponent.risk_score.desc()).all()]
+    elif parsed.entity == 'threat_match':
+        vmap = {v.id: v.name for v in db.query(ThirdParty).all()}
+        amap = {a.id: a.fqdn for a in db.query(Asset).all()}
+        records = [{'id': tm.id, 'match_category': tm.match_category, 'source_name': tm.source_name, 'disposition': tm.disposition, 'freshness_status': tm.freshness_status, 'business_relevance_score': float(tm.business_relevance_score or 0.0), 'asset': amap.get(tm.asset_id, '') if tm.asset_id else '', 'vendor': vmap.get(tm.third_party_id, '') if tm.third_party_id else '', 'kev_cve_id': tm.kev_cve_id or '', 'explanation': tm.explanation} for tm in db.query(ThreatMatch).filter(ThreatMatch.status == 'active').order_by(ThreatMatch.business_relevance_score.desc()).all()]
     else:
         q_ll = db.query(LookalikeDomain)
         if sid is not None:

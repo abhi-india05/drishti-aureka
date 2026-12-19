@@ -45,6 +45,16 @@ ENTITY_SCHEMA: dict[str, dict[str, str]] = {
         "base_domain": "str", "candidate_fqdn": "str", "permutation_type": "str",
         "similarity_score": "float", "confidence": "float", "status": "str", "ct_observed": "bool",
     },
+    "sbom_component": {
+        "name": "str", "version": "str", "ecosystem": "str", "dependency_depth": "str",
+        "license_id": "str", "license_policy_risk": "str", "is_typosquat_suspect": "bool",
+        "has_vulns": "bool", "risk_score": "float", "asset": "str", "vendor": "str",
+    },
+    "threat_match": {
+        "match_category": "str", "source_name": "str", "disposition": "str",
+        "freshness_status": "str", "business_relevance_score": "float",
+        "asset": "str", "vendor": "str", "kev_cve_id": "str",
+    },
 }
 
 _UNSAFE_SQL_RE = re.compile(
@@ -73,7 +83,7 @@ class QueryFilter(BaseModel):
 
 class StructuredQuery(BaseModel):
     query_mode: Literal["filter", "compare"] = "filter"
-    entity: Literal["asset", "finding", "api", "technology", "third_party", "change", "lookalike", "scan_comparison"]
+    entity: Literal["asset", "finding", "api", "technology", "third_party", "change", "lookalike", "sbom_component", "threat_match", "scan_comparison"]
     filters: list[QueryFilter] = Field(default_factory=list, max_length=10)
     sort_by: str | None = None
     sort_dir: Literal["asc", "desc"] = "desc"
@@ -197,7 +207,11 @@ def validate_structured_query(query: StructuredQuery) -> StructuredQuery:
 
 def _detect_candidate_entities(low: str) -> list[str]:
     hits: list[str] = []
-    if any(k in low for k in ("lookalike", "typosquat", "impersonat", "brand domain")):
+    if any(k in low for k in ("sbom", "software bill", "dependencies", "dependency", "package", "packages", "transitive", "copyleft")):
+        hits.append("sbom_component")
+    if any(k in low for k in ("threat match", "threat matches", "threat intel", "threat indicator", "threat indicators", "ioc", "iocs")):
+        hits.append("threat_match")
+    if any(k in low for k in ("lookalike", "impersonat", "brand domain")) or ("typosquat" in low and "package" not in low and "dependency" not in low):
         hits.append("lookalike")
     if any(k in low for k in ("change", "diff", "upgrade", "downgrade", "what changed")):
         hits.append("change")
@@ -205,7 +219,7 @@ def _detect_candidate_entities(low: str) -> list[str]:
         hits.append("third_party")
     if any(k in low for k in ("api", "apis", "graphql", "soap", "rest", "endpoint", "undocumented")):
         hits.append("api")
-    if any(k in low for k in ("finding", "findings", "cve", "vuln", "vulnerability", "vulnerabilities", "sri", "dangling", "spf", "backport", "suppressed", "critical", "high", "osv")):
+    if any(k in low for k in ("finding", "findings", "cve", "kev", "vuln", "vulnerability", "vulnerabilities", "sri", "dangling", "spf", "backport", "suppressed", "osv")) or (any(k in low for k in ("critical", "high")) and "asset" not in low and "service" not in low):
         hits.append("finding")
     if any(k in low for k in ("technology", "technologies", "library", "libraries", "apache", "nginx", "openssh", "jquery", "lodash", "bootstrap", "angular", "moment", "dompurify", "handlebars")):
         hits.append("technology")
@@ -218,6 +232,10 @@ def _detect_candidate_entities(low: str) -> list[str]:
     if "finding" in hits and any(e in hits for e in ("technology", "asset")):
         if not re.search(r"\bassets?\s+and\s+(?:findings?|vulnerabilities)\b", low):
             return ["finding"]
+    if "sbom_component" in hits and ("finding" in hits or "third_party" in hits or "asset" in hits):
+        return ["sbom_component"]
+    if "threat_match" in hits and ("third_party" in hits or "asset" in hits or "finding" in hits):
+        return ["threat_match"]
     if "api" in hits and "asset" in hits:
         if not re.search(r"\bassets?\s+and\s+apis?\b", low) and not re.search(r"\bapis?\s+and\s+assets?\b", low):
             return ["api"]
@@ -270,6 +288,7 @@ def parse_nl_to_structured_query(question: str, *, limit: int = 50) -> Structure
     default_sort = {
         "asset": "criticality", "finding": "risk_score", "api": "risk_score",
         "technology": "confidence", "third_party": "risk_score", "change": "risk_delta", "lookalike": "confidence",
+        "sbom_component": "risk_score", "threat_match": "business_relevance_score",
     }[entity]
 
     filters: list[QueryFilter] = []
@@ -279,6 +298,8 @@ def parse_nl_to_structured_query(question: str, *, limit: int = 50) -> Structure
     if entity == "asset":
         if "shadow" in low:
             filters.append(QueryFilter(field="is_shadow", op="eq", value=True))
+        if "critical" in low or "business-critical" in low:
+            filters.append(QueryFilter(field="criticality", op="gte", value=4))
         if "non-prod" in low or "nonprod" in low or "non production" in low:
             filters.append(QueryFilter(field="env", op="neq", value="Production"))
         for env_tok, env_val in (("uat", "UAT"), ("development", "Development"), ("dev", "Development"), ("qa", "QA"), ("production", "Production"), ("prod", "Production")):
@@ -346,6 +367,26 @@ def parse_nl_to_structured_query(question: str, *, limit: int = 50) -> Structure
         elif "vendor" in low or "dependency" in low:
             filters.append(QueryFilter(field="entity_type", op="eq", value="dependency"))
 
+    elif entity == "sbom_component":
+        if any(k in low for k in ("vuln", "vulnerable", "known vulnerabilities")):
+            filters.append(QueryFilter(field="has_vulns", op="eq", value=True))
+        if "transitive" in low:
+            filters.append(QueryFilter(field="dependency_depth", op="eq", value="transitive"))
+        elif "direct" in low:
+            filters.append(QueryFilter(field="dependency_depth", op="eq", value="direct"))
+        if "typosquat" in low:
+            filters.append(QueryFilter(field="is_typosquat_suspect", op="eq", value=True))
+        if "copyleft" in low:
+            filters.append(QueryFilter(field="license_policy_risk", op="eq", value="copyleft_review"))
+    elif entity == "threat_match":
+        if "kev" in low:
+            filters.append(QueryFilter(field="match_category", op="eq", value="cve_kev_match"))
+        elif "vendor" in low:
+            filters.append(QueryFilter(field="match_category", op="eq", value="vendor_associated_context"))
+        if "confirmed" in low:
+            filters.append(QueryFilter(field="disposition", op="eq", value="confirmed"))
+        elif "unreviewed" in low:
+            filters.append(QueryFilter(field="disposition", op="eq", value="unreviewed"))
     elif entity == "lookalike":
         if "unreviewed" in low:
             filters.append(QueryFilter(field="status", op="eq", value="unreviewed"))

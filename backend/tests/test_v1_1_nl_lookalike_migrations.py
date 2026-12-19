@@ -124,7 +124,7 @@ def test_migration_v5_to_v6_deduplicates_notifications_and_creates_leases(tmp_pa
             )
         conn.commit()
 
-        r_v6 = run_sqlite_migrations(conn, db_path=db_file, migrations=MIGRATIONS, create_backup=True)
+        r_v6 = run_sqlite_migrations(conn, db_path=db_file, migrations=MIGRATIONS[:6], create_backup=True)
         assert r_v6["applied"] == ["0006_v1_1_hardening_leases_and_constraints"] and r_v6["current_version"] == 6
         assert r_v6["backup_file"] is not None and Path(r_v6["backup_file"]).exists()
         assert conn.execute("SELECT COUNT(*) FROM notifications WHERE dedup_key='dup:k1'").fetchone()[0] == 1

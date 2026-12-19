@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 from sqlalchemy.orm import Session
 
 from drishti.core.config import Settings, get_settings
-from drishti.core.models import Evidence, Scan
+from drishti.core.models import Evidence, FindingRemediation, KevEntry, SbomComponent, Scan, ThreatMatch
 from drishti.core.scope_guard import ScopeGuard, verify_audit_chain
 from drishti.engines.compliance import (
     REGULATORY_DISCLAIMER,
@@ -201,6 +201,11 @@ def build_board_brief(
         else "Methodology Disclosure: Attribution ML models were calibrated on synthetic lab baselines; verify findings against internal CMDB records."
     )
 
+    ti_active = db.query(ThreatMatch).filter(ThreatMatch.status == 'active').all()
+    sbom_all = db.query(SbomComponent).all()
+    rem_all = db.query(FindingRemediation).all()
+    kev_total = db.query(KevEntry).count()
+
     return {
         "empty": False,
         "title": f"{org_name} — External Attack Surface & Supply Chain Board Brief",
@@ -252,4 +257,7 @@ def build_board_brief(
         },
         "regulatory_disclaimer": comp_cfg.get("disclaimer", REGULATORY_DISCLAIMER),
         "synthetic_data_disclosure": synthetic_disclosure,
+        "threat_intelligence_summary": {"active_matches": len(ti_active), "confirmed_matches": sum(1 for m in ti_active if m.disposition == "confirmed"), "unreviewed_matches": sum(1 for m in ti_active if m.disposition == "unreviewed"), "kev_catalog_entries": kev_total, "kev_matched_findings": len({m.finding_id for m in ti_active if m.match_category == "cve_kev_match" and m.finding_id})},
+        "supply_chain_sbom_summary": {"total_components": len(sbom_all), "vulnerable_components": sum(1 for c in sbom_all if c.vuln_ids), "typosquat_suspects": sum(1 for c in sbom_all if c.is_typosquat_suspect), "license_policy_flags": sum(1 for c in sbom_all if c.license_policy_risk != "none")},
+        "remediation_posture": {"tracked_findings": len(rem_all), "analyst_marked_fixed": sum(1 for r in rem_all if r.status == "analyst_marked_fixed"), "system_verified_fixed": sum(1 for r in rem_all if r.status == "verified_fixed"), "reopened": sum(1 for r in rem_all if r.status == "reopened")},
     }

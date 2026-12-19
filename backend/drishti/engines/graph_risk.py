@@ -91,6 +91,8 @@ def build_attack_surface_graph(
     third_parties: list,
     deps: list,
     attack_paths: list,
+    threat_matches: list | None = None,
+    sbom_components: list | None = None,
 ) -> tuple[nx.MultiDiGraph, dict]:
     G = nx.MultiDiGraph()
     org_id = "org:root"
@@ -169,6 +171,23 @@ def build_attack_surface_graph(
         for i in range(len(chain) - 1):
             ap_edge_pairs.add((chain[i], chain[i + 1]))
             ap_edge_pairs.add((chain[i + 1], chain[i]))
+
+    for tm in (threat_matches or []):
+        if getattr(tm, "status", "active") != "active" or getattr(tm, "disposition", "") == "rejected":
+            continue
+        tmid = f"ti:{tm.id}"
+        G.add_node(tmid, type="ThreatIntel", label=f"TI: {tm.match_category}", source=tm.source_name, disposition=tm.disposition, risk=round(float(tm.business_relevance_score or 0.0), 1), is_synthetic=bool(tm.is_synthetic_fixture))
+        if tm.asset_id and f"asset:{tm.asset_id}" in G: G.add_edge(tmid, f"asset:{tm.asset_id}", relation="matches_ioc", confidence=0.90)
+        if tm.finding_id and f"finding:{tm.finding_id}" in G: G.add_edge(tmid, f"finding:{tm.finding_id}", relation="enriches_kev", confidence=0.95)
+        if tm.third_party_id and f"vendor:{tm.third_party_id}" in G: G.add_edge(tmid, f"vendor:{tm.third_party_id}", relation="vendor_threat_context", confidence=0.85)
+
+    for sc in (sbom_components or []):
+        if not (getattr(sc, "vuln_ids", None) or getattr(sc, "is_typosquat_suspect", False) or getattr(sc, "license_policy_risk", "none") != "none"):
+            continue
+        scid = f"sbom:{sc.id}"
+        G.add_node(scid, type="SbomComponent", label=f"{sc.name}@{sc.version}", ecosystem=sc.ecosystem, depth=sc.dependency_depth, risk=round(float(sc.risk_score or 0.0), 1))
+        if sc.asset_id and f"asset:{sc.asset_id}" in G: G.add_edge(f"asset:{sc.asset_id}", scid, relation="includes_component", confidence=0.95)
+        if sc.third_party_id and f"vendor:{sc.third_party_id}" in G: G.add_edge(f"vendor:{sc.third_party_id}", scid, relation="supplies_component", confidence=0.90)
 
     cy_nodes = [{"data": {"id": n, **attrs}} for n, attrs in G.nodes(data=True)]
     cy_edges = []

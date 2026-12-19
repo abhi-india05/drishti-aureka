@@ -415,3 +415,226 @@ class SchedulerLease(Base):
     acquired_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     heartbeat_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     expires_at: Mapped[datetime] = mapped_column(DateTime, index=True)
+
+
+class ThreatFeedSource(Base):
+    """Configured threat-intelligence source with health, provenance, and freshness tracking (v1.2 WP2/WP3)."""
+    __tablename__ = "threat_feed_sources"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    source_key: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    name: Mapped[str] = mapped_column(String(128))
+    adapter_type: Mapped[str] = mapped_column(String(64))  # offline_fixture | cisa_kev | threatfox_public
+    is_synthetic_fixture: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("0"))
+    enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("0"), index=True)
+    source_url: Mapped[str] = mapped_column(String(512), default="")
+    provenance_note: Mapped[str] = mapped_column(Text, default="")
+    sync_interval_minutes: Mapped[int] = mapped_column(Integer, default=360)
+    status: Mapped[str] = mapped_column(String(32), default="never_synced", index=True)  # healthy | degraded | error | never_synced | disabled
+    last_attempt_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    last_success_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    last_source_updated_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    last_error: Mapped[str] = mapped_column(Text, default="")
+    last_received_count: Mapped[int] = mapped_column(Integer, default=0)
+    last_accepted_count: Mapped[int] = mapped_column(Integer, default=0)
+    last_rejected_count: Mapped[int] = mapped_column(Integer, default=0)
+    last_updated_count: Mapped[int] = mapped_column(Integer, default=0)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class ThreatFeedRun(Base):
+    """Immutable audit record of each threat-intelligence feed sync execution (v1.2 WP3)."""
+    __tablename__ = "threat_feed_runs"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    source_id: Mapped[int] = mapped_column(ForeignKey("threat_feed_sources.id"), index=True)
+    source_key: Mapped[str] = mapped_column(String(64), index=True)
+    trigger_mode: Mapped[str] = mapped_column(String(32), default="manual")  # manual | scheduled | startup
+    actor: Mapped[str] = mapped_column(String(64), default="system")
+    status: Mapped[str] = mapped_column(String(32), default="completed")  # completed | failed | partial
+    started_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
+    finished_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    records_received: Mapped[int] = mapped_column(Integer, default=0)
+    records_accepted: Mapped[int] = mapped_column(Integer, default=0)
+    records_rejected: Mapped[int] = mapped_column(Integer, default=0)
+    records_updated: Mapped[int] = mapped_column(Integer, default=0)
+    error_summary: Mapped[str] = mapped_column(Text, default="")
+
+
+class ThreatIndicator(Base):
+    """Normalized, validated Indicator of Compromise with provenance & expiry (v1.2 WP1)."""
+    __tablename__ = "threat_indicators"
+    __table_args__ = (
+        UniqueConstraint("source_name", "indicator_type", "normalized_value", name="uq_ti_source_type_value"),
+    )
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    indicator_type: Mapped[str] = mapped_column(String(16), index=True)  # ipv4 | ipv6 | domain | url | sha256 | sha1 | md5
+    normalized_value: Mapped[str] = mapped_column(String(512), index=True)
+    original_value: Mapped[str] = mapped_column(String(512), default="")
+    source_name: Mapped[str] = mapped_column(String(64), index=True)
+    source_record_id: Mapped[str] = mapped_column(String(128), default="")
+    is_synthetic_fixture: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("0"))
+    threat_category: Mapped[str] = mapped_column(String(128), default="unspecified", index=True)
+    threat_tags: Mapped[list] = mapped_column(JSON, default=list)
+    first_seen: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    last_seen: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    source_published_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    ingested_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
+    expires_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, index=True)
+    source_confidence: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)  # 0..100 or NULL if unavailable
+    severity: Mapped[Optional[str]] = mapped_column(String(16), nullable=True)
+    source_reference: Mapped[str] = mapped_column(String(512), default="")
+    raw_metadata: Mapped[dict] = mapped_column(JSON, default=dict)
+    status: Mapped[str] = mapped_column(String(16), default="active", index=True)  # active | expired
+
+
+class KevEntry(Base):
+    """Normalized CISA Known Exploited Vulnerabilities catalog entry (v1.2 WP2-A)."""
+    __tablename__ = "kev_entries"
+    cve_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    vendor: Mapped[str] = mapped_column(String(128), default="")
+    product: Mapped[str] = mapped_column(String(128), default="")
+    vulnerability_name: Mapped[str] = mapped_column(String(255), default="")
+    short_description: Mapped[str] = mapped_column(Text, default="")
+    date_added: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    due_date: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    known_ransomware_use: Mapped[str] = mapped_column(String(32), default="Unknown")
+    required_action: Mapped[str] = mapped_column(Text, default="")
+    source_name: Mapped[str] = mapped_column(String(64), default="cisa_kev_fixture", index=True)
+    is_synthetic_fixture: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("0"))
+    source_updated_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    ingested_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class ThreatMatch(Base):
+    """Evidence-backed correlation between a threat indicator/KEV entry and a Drishti entity (v1.2 WP4/WP5/WP6)."""
+    __tablename__ = "threat_matches"
+    __table_args__ = (
+        UniqueConstraint("match_key", name="uq_threat_matches_match_key"),
+    )
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    match_key: Mapped[str] = mapped_column(String(255), index=True)
+    indicator_id: Mapped[Optional[int]] = mapped_column(ForeignKey("threat_indicators.id"), nullable=True, index=True)
+    kev_cve_id: Mapped[Optional[str]] = mapped_column(ForeignKey("kev_entries.cve_id"), nullable=True, index=True)
+    asset_id: Mapped[Optional[int]] = mapped_column(ForeignKey("assets.id"), nullable=True, index=True)
+    finding_id: Mapped[Optional[int]] = mapped_column(ForeignKey("findings.id"), nullable=True, index=True)
+    third_party_id: Mapped[Optional[int]] = mapped_column(ForeignKey("third_parties.id"), nullable=True, index=True)
+    technology_id: Mapped[Optional[int]] = mapped_column(ForeignKey("technologies.id"), nullable=True, index=True)
+    scan_id: Mapped[Optional[int]] = mapped_column(ForeignKey("scans.id"), nullable=True, index=True)
+    match_category: Mapped[str] = mapped_column(String(64), index=True)
+    source_name: Mapped[str] = mapped_column(String(64), index=True)
+    is_synthetic_fixture: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("0"))
+    supporting_observation: Mapped[dict] = mapped_column(JSON, default=dict)
+    explanation: Mapped[str] = mapped_column(Text, default="")
+    # Strictly separated scoring concepts (WP5):
+    source_confidence: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)  # NULL if source did not supply
+    match_quality_score: Mapped[float] = mapped_column(Float, default=0.0)
+    business_relevance_score: Mapped[float] = mapped_column(Float, default=0.0, index=True)
+    relevance_factors: Mapped[dict] = mapped_column(JSON, default=dict)
+    freshness_status: Mapped[str] = mapped_column(String(24), default="fresh")  # fresh | aging | stale | expired
+    status: Mapped[str] = mapped_column(String(24), default="active", index=True)  # active | expired
+    disposition: Mapped[str] = mapped_column(String(32), default="unreviewed", index=True)  # unreviewed | confirmed | rejected | inconclusive | needs_investigation
+    reviewed_by: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    reviewed_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    review_reason: Mapped[str] = mapped_column(Text, default="")
+    review_notes: Mapped[str] = mapped_column(Text, default="")
+    first_matched_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    last_matched_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
+    audit_log_id: Mapped[Optional[int]] = mapped_column(ForeignKey("audit_log.id"), nullable=True)
+
+
+class ThreatMatchReview(Base):
+    """Immutable analyst review & disposition history for a ThreatMatch (v1.2 WP6)."""
+    __tablename__ = "threat_match_reviews"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    match_id: Mapped[int] = mapped_column(ForeignKey("threat_matches.id"), index=True)
+    previous_disposition: Mapped[str] = mapped_column(String(32))
+    new_disposition: Mapped[str] = mapped_column(String(32))
+    reviewer: Mapped[str] = mapped_column(String(64))
+    reason: Mapped[str] = mapped_column(Text, default="")
+    notes: Mapped[str] = mapped_column(Text, default="")
+    audit_log_id: Mapped[Optional[int]] = mapped_column(ForeignKey("audit_log.id"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
+
+
+class SbomDocument(Base):
+    """Ingested CycloneDX / SPDX software bill of materials linked to an Asset & Vendor (Master Phase 3)."""
+    __tablename__ = "sbom_documents"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    name: Mapped[str] = mapped_column(String(160), unique=True, index=True)
+    sbom_format: Mapped[str] = mapped_column(String(32))
+    spec_version: Mapped[str] = mapped_column(String(32), default="")
+    asset_id: Mapped[Optional[int]] = mapped_column(ForeignKey("assets.id"), nullable=True, index=True)
+    third_party_id: Mapped[Optional[int]] = mapped_column(ForeignKey("third_parties.id"), nullable=True, index=True)
+    is_synthetic_fixture: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("0"))
+    transitive_graph_available: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("0"))
+    component_count: Mapped[int] = mapped_column(Integer, default=0)
+    vulnerable_count: Mapped[int] = mapped_column(Integer, default=0)
+    policy_flag_count: Mapped[int] = mapped_column(Integer, default=0)
+    source_note: Mapped[str] = mapped_column(Text, default="")
+    ingested_by: Mapped[str] = mapped_column(String(64), default="analyst")
+    ingested_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
+
+
+class SbomComponent(Base):
+    """Normalized direct or transitive software dependency with vulnerability, license & typosquat checks (Phase 3)."""
+    __tablename__ = "sbom_components"
+    __table_args__ = (UniqueConstraint("sbom_id", "purl", name="uq_sbom_comp_doc_purl"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    sbom_id: Mapped[int] = mapped_column(ForeignKey("sbom_documents.id"), index=True)
+    asset_id: Mapped[Optional[int]] = mapped_column(ForeignKey("assets.id"), nullable=True, index=True)
+    third_party_id: Mapped[Optional[int]] = mapped_column(ForeignKey("third_parties.id"), nullable=True, index=True)
+    ecosystem: Mapped[str] = mapped_column(String(32), default="unknown", index=True)
+    name: Mapped[str] = mapped_column(String(160), index=True)
+    version: Mapped[str] = mapped_column(String(64), default="")
+    purl: Mapped[str] = mapped_column(String(320), index=True)
+    dependency_depth: Mapped[str] = mapped_column(String(24), default="unknown")
+    parent_purl: Mapped[Optional[str]] = mapped_column(String(320), nullable=True)
+    license_id: Mapped[str] = mapped_column(String(64), default="UNKNOWN")
+    license_policy_risk: Mapped[str] = mapped_column(String(32), default="none", index=True)
+    sha256: Mapped[Optional[str]] = mapped_column(String(64), nullable=True, index=True)
+    is_typosquat_suspect: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("0"), index=True)
+    typosquat_target: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    vuln_ids: Mapped[list] = mapped_column(JSON, default=list)
+    vuln_severity: Mapped[Optional[str]] = mapped_column(String(16), nullable=True)
+    risk_score: Mapped[float] = mapped_column(Float, default=0.0, index=True)
+    evidence: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class IntegrationConnector(Base):
+    """SIEM, SOAR, ITSM & Webhook connector configuration with explicit test mode (Master Phase 6)."""
+    __tablename__ = "integration_connectors"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    connector_key: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    name: Mapped[str] = mapped_column(String(128))
+    connector_type: Mapped[str] = mapped_column(String(32), index=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("0"))
+    test_mode: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text("1"))
+    target_url: Mapped[str] = mapped_column(String(512), default="")
+    auth_scheme: Mapped[str] = mapped_column(String(32), default="none")
+    event_schema_version: Mapped[str] = mapped_column(String(16), default="1.0")
+    event_types: Mapped[list] = mapped_column(JSON, default=list)
+    status: Mapped[str] = mapped_column(String(32), default="unconfigured_external")
+    last_delivery_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    last_error: Mapped[str] = mapped_column(Text, default="")
+    updated_by: Mapped[str] = mapped_column(String(64), default="system")
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class IntegrationDeliveryLog(Base):
+    """Auditable, deduplicated SIEM/SOAR/ITSM event delivery & retry log (Master Phase 6)."""
+    __tablename__ = "integration_delivery_logs"
+    __table_args__ = (UniqueConstraint("connector_key", "dedup_key", name="uq_integ_delivery_conn_dedup"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    connector_key: Mapped[str] = mapped_column(String(64), index=True)
+    dedup_key: Mapped[str] = mapped_column(String(255), index=True)
+    event_type: Mapped[str] = mapped_column(String(64), index=True)
+    event_schema_version: Mapped[str] = mapped_column(String(16), default="1.0")
+    payload: Mapped[dict] = mapped_column(JSON, default=dict)
+    signature_preview: Mapped[str] = mapped_column(String(64), default="")
+    delivery_mode: Mapped[str] = mapped_column(String(32), default="local_test_receiver")
+    delivery_status: Mapped[str] = mapped_column(String(32), default="delivered_test_receiver", index=True)
+    retry_count: Mapped[int] = mapped_column(Integer, default=0)
+    max_retries: Mapped[int] = mapped_column(Integer, default=3)
+    last_error: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)

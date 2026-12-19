@@ -88,3 +88,43 @@ class NaturalLanguageQueryRequest(BaseModel):
     scan_id: int | None = None
     scan: int | None = None
     limit: int = Field(default=50, ge=1, le=100)
+
+
+class ThreatFeedConfigUpdateRequest(BaseModel):
+    enabled: bool | None = None
+    sync_interval_minutes: int | None = Field(default=None, ge=15, le=10080)
+
+
+class ThreatFeedSyncRequest(BaseModel):
+    source_key: str | None = Field(default=None, max_length=64)
+    correlate: bool = True
+
+
+class ThreatMatchReviewRequest(BaseModel):
+    disposition: Literal["confirmed", "rejected", "inconclusive", "needs_investigation"]
+    reason: str = Field(default="", max_length=500)
+    notes: str = Field(default="", max_length=1000)
+    reviewer: str = Field(default="analyst", max_length=64)
+
+
+class SbomIngestRequest(BaseModel):
+    payload: dict
+    asset_id: int | None = None
+    third_party_id: int | None = None
+    name_override: str | None = Field(default=None, max_length=160)
+
+
+class IntegrationConfigUpdateRequest(BaseModel):
+    enabled: bool | None = None
+    test_mode: bool | None = None
+    target_url: str | None = Field(default=None, max_length=512)
+    event_types: list[str] | None = Field(default=None, max_length=20)
+
+
+class IntegrationTestDispatchRequest(BaseModel):
+    event_type: str = Field(default="threat_match.created", max_length=64)
+    entity_type: str = Field(default="asset", max_length=32)
+    entity_key: str = Field(default="legacy.demobank.test", max_length=255)
+    severity: Literal["Critical", "High", "Medium", "Low"] = "High"
+    summary: str = Field(default="Synthetic integration test event from Drishti Ops console", max_length=320)
+    dedup_key: str | None = Field(default=None, max_length=255)

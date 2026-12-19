@@ -163,6 +163,27 @@ class Settings:
     scheduler_lease_ttl_sec: int = field(
         default_factory=lambda: _env_int("DRISHTI_SCHEDULER_LEASE_TTL_SEC", 90, minimum=5)
     )
+    threat_intel_enabled_sources: tuple[str, ...] = field(
+        default_factory=lambda: _env_csv(
+            "DRISHTI_TI_ENABLED_SOURCES",
+            ("offline_fixture", "cisa_kev_fixture"),
+        )
+    )
+    threat_intel_live_enabled: bool = field(
+        default_factory=lambda: _env_bool("DRISHTI_TI_LIVE_ENABLED", False)
+    )
+    threat_intel_sync_interval_minutes: int = field(
+        default_factory=lambda: _env_int("DRISHTI_TI_SYNC_INTERVAL_MINUTES", 360, minimum=15)
+    )
+    threat_intel_timeout_sec: int = field(
+        default_factory=lambda: _env_int("DRISHTI_TI_TIMEOUT_SEC", 10, minimum=2)
+    )
+    threat_intel_max_response_bytes: int = field(
+        default_factory=lambda: _env_int("DRISHTI_TI_MAX_RESPONSE_BYTES", 2_000_000, minimum=10_000)
+    )
+    threat_intel_stale_hours: int = field(
+        default_factory=lambda: _env_int("DRISHTI_TI_STALE_HOURS", 48, minimum=1)
+    )
     log_level: str = field(
         default_factory=lambda: _env_str("DRISHTI_LOG_LEVEL", "INFO")
     )

@@ -389,6 +389,274 @@ def _m0006_v1_1_hardening_leases_and_constraints(conn: sqlite3.Connection) -> No
         )
 
 
+def _m0007_v1_2_threat_intelligence_foundation(conn: sqlite3.Connection) -> None:
+    """Additive v1.2 Threat Intelligence Foundation tables, indexes, and uniqueness constraints."""
+    conn.execute(
+        '''
+        CREATE TABLE IF NOT EXISTS threat_feed_sources (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            source_key VARCHAR(64) NOT NULL UNIQUE,
+            name VARCHAR(128) NOT NULL,
+            adapter_type VARCHAR(64) NOT NULL,
+            is_synthetic_fixture BOOLEAN NOT NULL DEFAULT 0,
+            enabled BOOLEAN NOT NULL DEFAULT 0,
+            source_url VARCHAR(512) NOT NULL DEFAULT '',
+            provenance_note TEXT NOT NULL DEFAULT '',
+            sync_interval_minutes INTEGER NOT NULL DEFAULT 360,
+            status VARCHAR(32) NOT NULL DEFAULT 'never_synced',
+            last_attempt_at DATETIME,
+            last_success_at DATETIME,
+            last_source_updated_at DATETIME,
+            last_error TEXT NOT NULL DEFAULT '',
+            last_received_count INTEGER NOT NULL DEFAULT 0,
+            last_accepted_count INTEGER NOT NULL DEFAULT 0,
+            last_rejected_count INTEGER NOT NULL DEFAULT 0,
+            last_updated_count INTEGER NOT NULL DEFAULT 0,
+            updated_at DATETIME NOT NULL,
+            created_at DATETIME NOT NULL
+        )
+        '''
+    )
+    conn.execute("CREATE INDEX IF NOT EXISTS ix_threat_feed_sources_enabled ON threat_feed_sources(enabled)")
+    conn.execute("CREATE INDEX IF NOT EXISTS ix_threat_feed_sources_status ON threat_feed_sources(status)")
+
+    conn.execute(
+        '''
+        CREATE TABLE IF NOT EXISTS threat_feed_runs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            source_id INTEGER NOT NULL REFERENCES threat_feed_sources(id),
+            source_key VARCHAR(64) NOT NULL,
+            trigger_mode VARCHAR(32) NOT NULL DEFAULT 'manual',
+            actor VARCHAR(64) NOT NULL DEFAULT 'system',
+            status VARCHAR(32) NOT NULL DEFAULT 'completed',
+            started_at DATETIME NOT NULL,
+            finished_at DATETIME,
+            records_received INTEGER NOT NULL DEFAULT 0,
+            records_accepted INTEGER NOT NULL DEFAULT 0,
+            records_rejected INTEGER NOT NULL DEFAULT 0,
+            records_updated INTEGER NOT NULL DEFAULT 0,
+            error_summary TEXT NOT NULL DEFAULT ''
+        )
+        '''
+    )
+    conn.execute("CREATE INDEX IF NOT EXISTS ix_threat_feed_runs_source ON threat_feed_runs(source_id)")
+    conn.execute("CREATE INDEX IF NOT EXISTS ix_threat_feed_runs_started ON threat_feed_runs(started_at)")
+
+    conn.execute(
+        '''
+        CREATE TABLE IF NOT EXISTS threat_indicators (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            indicator_type VARCHAR(16) NOT NULL,
+            normalized_value VARCHAR(512) NOT NULL,
+            original_value VARCHAR(512) NOT NULL DEFAULT '',
+            source_name VARCHAR(64) NOT NULL,
+            source_record_id VARCHAR(128) NOT NULL DEFAULT '',
+            is_synthetic_fixture BOOLEAN NOT NULL DEFAULT 0,
+            threat_category VARCHAR(128) NOT NULL DEFAULT 'unspecified',
+            threat_tags JSON NOT NULL DEFAULT '[]',
+            first_seen DATETIME,
+            last_seen DATETIME,
+            source_published_at DATETIME,
+            ingested_at DATETIME NOT NULL,
+            expires_at DATETIME,
+            source_confidence INTEGER,
+            severity VARCHAR(16),
+            source_reference VARCHAR(512) NOT NULL DEFAULT '',
+            raw_metadata JSON NOT NULL DEFAULT '{}',
+            status VARCHAR(16) NOT NULL DEFAULT 'active',
+            CONSTRAINT uq_ti_source_type_value UNIQUE (source_name, indicator_type, normalized_value)
+        )
+        '''
+    )
+    conn.execute("CREATE INDEX IF NOT EXISTS ix_threat_indicators_type ON threat_indicators(indicator_type)")
+    conn.execute("CREATE INDEX IF NOT EXISTS ix_threat_indicators_value ON threat_indicators(normalized_value)")
+    conn.execute("CREATE INDEX IF NOT EXISTS ix_threat_indicators_source ON threat_indicators(source_name)")
+    conn.execute("CREATE INDEX IF NOT EXISTS ix_threat_indicators_status ON threat_indicators(status)")
+    conn.execute("CREATE INDEX IF NOT EXISTS ix_threat_indicators_expires ON threat_indicators(expires_at)")
+
+    conn.execute(
+        '''
+        CREATE TABLE IF NOT EXISTS kev_entries (
+            cve_id VARCHAR(32) PRIMARY KEY,
+            vendor VARCHAR(128) NOT NULL DEFAULT '',
+            product VARCHAR(128) NOT NULL DEFAULT '',
+            vulnerability_name VARCHAR(255) NOT NULL DEFAULT '',
+            short_description TEXT NOT NULL DEFAULT '',
+            date_added VARCHAR(32),
+            due_date VARCHAR(32),
+            known_ransomware_use VARCHAR(32) NOT NULL DEFAULT 'Unknown',
+            required_action TEXT NOT NULL DEFAULT '',
+            source_name VARCHAR(64) NOT NULL DEFAULT 'cisa_kev_fixture',
+            is_synthetic_fixture BOOLEAN NOT NULL DEFAULT 0,
+            source_updated_at DATETIME,
+            ingested_at DATETIME NOT NULL
+        )
+        '''
+    )
+    conn.execute("CREATE INDEX IF NOT EXISTS ix_kev_entries_source ON kev_entries(source_name)")
+
+    conn.execute(
+        '''
+        CREATE TABLE IF NOT EXISTS threat_matches (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            match_key VARCHAR(255) NOT NULL UNIQUE,
+            indicator_id INTEGER REFERENCES threat_indicators(id),
+            kev_cve_id VARCHAR(32) REFERENCES kev_entries(cve_id),
+            asset_id INTEGER REFERENCES assets(id),
+            finding_id INTEGER REFERENCES findings(id),
+            third_party_id INTEGER REFERENCES third_parties(id),
+            technology_id INTEGER REFERENCES technologies(id),
+            scan_id INTEGER REFERENCES scans(id),
+            match_category VARCHAR(64) NOT NULL,
+            source_name VARCHAR(64) NOT NULL,
+            is_synthetic_fixture BOOLEAN NOT NULL DEFAULT 0,
+            supporting_observation JSON NOT NULL DEFAULT '{}',
+            explanation TEXT NOT NULL DEFAULT '',
+            source_confidence INTEGER,
+            match_quality_score FLOAT NOT NULL DEFAULT 0.0,
+            business_relevance_score FLOAT NOT NULL DEFAULT 0.0,
+            relevance_factors JSON NOT NULL DEFAULT '{}',
+            freshness_status VARCHAR(24) NOT NULL DEFAULT 'fresh',
+            status VARCHAR(24) NOT NULL DEFAULT 'active',
+            disposition VARCHAR(32) NOT NULL DEFAULT 'unreviewed',
+            reviewed_by VARCHAR(64),
+            reviewed_at DATETIME,
+            review_reason TEXT NOT NULL DEFAULT '',
+            review_notes TEXT NOT NULL DEFAULT '',
+            first_matched_at DATETIME NOT NULL,
+            last_matched_at DATETIME NOT NULL,
+            audit_log_id INTEGER REFERENCES audit_log(id)
+        )
+        '''
+    )
+    conn.execute("CREATE INDEX IF NOT EXISTS ix_threat_matches_category ON threat_matches(match_category)")
+    conn.execute("CREATE INDEX IF NOT EXISTS ix_threat_matches_disposition ON threat_matches(disposition)")
+    conn.execute("CREATE INDEX IF NOT EXISTS ix_threat_matches_relevance ON threat_matches(business_relevance_score)")
+    conn.execute("CREATE INDEX IF NOT EXISTS ix_threat_matches_asset ON threat_matches(asset_id)")
+    conn.execute("CREATE INDEX IF NOT EXISTS ix_threat_matches_finding ON threat_matches(finding_id)")
+
+    conn.execute(
+        '''
+        CREATE TABLE IF NOT EXISTS threat_match_reviews (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            match_id INTEGER NOT NULL REFERENCES threat_matches(id),
+            previous_disposition VARCHAR(32) NOT NULL,
+            new_disposition VARCHAR(32) NOT NULL,
+            reviewer VARCHAR(64) NOT NULL,
+            reason TEXT NOT NULL DEFAULT '',
+            notes TEXT NOT NULL DEFAULT '',
+            audit_log_id INTEGER REFERENCES audit_log(id),
+            created_at DATETIME NOT NULL
+        )
+        '''
+    )
+    conn.execute("CREATE INDEX IF NOT EXISTS ix_threat_match_reviews_match ON threat_match_reviews(match_id)")
+
+
+def _m0008_v1_3_sbom_and_integrations(conn: sqlite3.Connection) -> None:
+    """Additive v1.3 tables for SBOM/dependency intelligence and SIEM/SOAR/ITSM integration logs."""
+    conn.execute(
+        '''
+        CREATE TABLE IF NOT EXISTS sbom_documents (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name VARCHAR(160) NOT NULL UNIQUE,
+            sbom_format VARCHAR(32) NOT NULL,
+            spec_version VARCHAR(32) NOT NULL DEFAULT '',
+            asset_id INTEGER REFERENCES assets(id),
+            third_party_id INTEGER REFERENCES third_parties(id),
+            is_synthetic_fixture BOOLEAN NOT NULL DEFAULT 0,
+            transitive_graph_available BOOLEAN NOT NULL DEFAULT 0,
+            component_count INTEGER NOT NULL DEFAULT 0,
+            vulnerable_count INTEGER NOT NULL DEFAULT 0,
+            policy_flag_count INTEGER NOT NULL DEFAULT 0,
+            source_note TEXT NOT NULL DEFAULT '',
+            ingested_by VARCHAR(64) NOT NULL DEFAULT 'analyst',
+            ingested_at DATETIME NOT NULL
+        )
+        '''
+    )
+    conn.execute("CREATE INDEX IF NOT EXISTS ix_sbom_documents_asset ON sbom_documents(asset_id)")
+    conn.execute("CREATE INDEX IF NOT EXISTS ix_sbom_documents_vendor ON sbom_documents(third_party_id)")
+
+    conn.execute(
+        '''
+        CREATE TABLE IF NOT EXISTS sbom_components (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            sbom_id INTEGER NOT NULL REFERENCES sbom_documents(id),
+            asset_id INTEGER REFERENCES assets(id),
+            third_party_id INTEGER REFERENCES third_parties(id),
+            ecosystem VARCHAR(32) NOT NULL DEFAULT 'unknown',
+            name VARCHAR(160) NOT NULL,
+            version VARCHAR(64) NOT NULL DEFAULT '',
+            purl VARCHAR(320) NOT NULL,
+            dependency_depth VARCHAR(24) NOT NULL DEFAULT 'unknown',
+            parent_purl VARCHAR(320),
+            license_id VARCHAR(64) NOT NULL DEFAULT 'UNKNOWN',
+            license_policy_risk VARCHAR(32) NOT NULL DEFAULT 'none',
+            sha256 VARCHAR(64),
+            is_typosquat_suspect BOOLEAN NOT NULL DEFAULT 0,
+            typosquat_target VARCHAR(128),
+            vuln_ids JSON NOT NULL DEFAULT '[]',
+            vuln_severity VARCHAR(16),
+            risk_score FLOAT NOT NULL DEFAULT 0.0,
+            evidence JSON NOT NULL DEFAULT '{}',
+            created_at DATETIME NOT NULL,
+            CONSTRAINT uq_sbom_comp_doc_purl UNIQUE (sbom_id, purl)
+        )
+        '''
+    )
+    conn.execute("CREATE INDEX IF NOT EXISTS ix_sbom_components_sbom ON sbom_components(sbom_id)")
+    conn.execute("CREATE INDEX IF NOT EXISTS ix_sbom_components_name ON sbom_components(name)")
+    conn.execute("CREATE INDEX IF NOT EXISTS ix_sbom_components_sha256 ON sbom_components(sha256)")
+    conn.execute("CREATE INDEX IF NOT EXISTS ix_sbom_components_risk ON sbom_components(risk_score)")
+
+    conn.execute(
+        '''
+        CREATE TABLE IF NOT EXISTS integration_connectors (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            connector_key VARCHAR(64) NOT NULL UNIQUE,
+            name VARCHAR(128) NOT NULL,
+            connector_type VARCHAR(32) NOT NULL,
+            enabled BOOLEAN NOT NULL DEFAULT 0,
+            test_mode BOOLEAN NOT NULL DEFAULT 1,
+            target_url VARCHAR(512) NOT NULL DEFAULT '',
+            auth_scheme VARCHAR(32) NOT NULL DEFAULT 'none',
+            event_schema_version VARCHAR(16) NOT NULL DEFAULT '1.0',
+            event_types JSON NOT NULL DEFAULT '[]',
+            status VARCHAR(32) NOT NULL DEFAULT 'unconfigured_external',
+            last_delivery_at DATETIME,
+            last_error TEXT NOT NULL DEFAULT '',
+            updated_by VARCHAR(64) NOT NULL DEFAULT 'system',
+            updated_at DATETIME NOT NULL
+        )
+        '''
+    )
+    conn.execute("CREATE INDEX IF NOT EXISTS ix_integration_connectors_type ON integration_connectors(connector_type)")
+
+    conn.execute(
+        '''
+        CREATE TABLE IF NOT EXISTS integration_delivery_logs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            connector_key VARCHAR(64) NOT NULL,
+            dedup_key VARCHAR(255) NOT NULL,
+            event_type VARCHAR(64) NOT NULL,
+            event_schema_version VARCHAR(16) NOT NULL DEFAULT '1.0',
+            payload JSON NOT NULL DEFAULT '{}',
+            signature_preview VARCHAR(64) NOT NULL DEFAULT '',
+            delivery_mode VARCHAR(32) NOT NULL DEFAULT 'local_test_receiver',
+            delivery_status VARCHAR(32) NOT NULL DEFAULT 'delivered_test_receiver',
+            retry_count INTEGER NOT NULL DEFAULT 0,
+            max_retries INTEGER NOT NULL DEFAULT 3,
+            last_error TEXT NOT NULL DEFAULT '',
+            created_at DATETIME NOT NULL,
+            CONSTRAINT uq_integ_delivery_conn_dedup UNIQUE (connector_key, dedup_key)
+        )
+        '''
+    )
+    conn.execute("CREATE INDEX IF NOT EXISTS ix_integ_delivery_conn ON integration_delivery_logs(connector_key)")
+    conn.execute("CREATE INDEX IF NOT EXISTS ix_integ_delivery_status ON integration_delivery_logs(delivery_status)")
+
+
 # Pin canonical Day-1 definition hashes so legacy Day-1 DBs pass ONLY while code is unmodified.
 _M1_DEF_HASH = hashlib.sha256(_canonical_source(_m0001_p0_baseline).encode("utf-8")).hexdigest()
 _M2_DEF_HASH = hashlib.sha256(_canonical_source(_m0002_p1_feedback_and_models).encode("utf-8")).hexdigest()
@@ -419,6 +687,8 @@ MIGRATIONS: tuple[Migration, ...] = (
     Migration(4, "p1_day2_feedback_workflow", _m0004_p1_day2_feedback_workflow),
     Migration(5, "p2_ops_workflow_tables", _m0005_p2_ops_workflow_tables),
     Migration(6, "v1_1_hardening_leases_and_constraints", _m0006_v1_1_hardening_leases_and_constraints),
+    Migration(7, "v1_2_threat_intelligence_foundation", _m0007_v1_2_threat_intelligence_foundation),
+    Migration(8, "v1_3_sbom_and_integrations", _m0008_v1_3_sbom_and_integrations),
 )
 
 

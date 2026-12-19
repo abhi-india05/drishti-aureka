@@ -5,7 +5,7 @@ from drishti.api.auth import AuthenticatedPrincipal, require_role
 from drishti.api.dependencies import get_db, get_request_settings, scope_org_and_domains
 from drishti.core.config import Settings
 from drishti.core.models import (
-    ApiEndpoint, Asset, AttackPath, Dependency, EntityObservation, Finding, Scan, Technology,
+    ApiEndpoint, Asset, AttackPath, Dependency, EntityObservation, Finding, SbomComponent, Scan, Technology, ThreatMatch,
 )
 from drishti.engines.graph_risk import build_attack_surface_graph
 from drishti.services.temporal import (
@@ -41,7 +41,9 @@ def get_graph(
     has_obs = bool(sid and db.query(EntityObservation.id).filter_by(scan_id=sid).first() is not None)
     org_name, _ = scope_org_and_domains(settings=cfg)
 
-    _, cy = build_attack_surface_graph(org_name, assets, techs, findings, apis, tps, deps, paths)
+    ti_matches = db.query(ThreatMatch).filter(ThreatMatch.status == 'active').all()
+    sbom_comps = db.query(SbomComponent).all()
+    _, cy = build_attack_surface_graph(org_name, assets, techs, findings, apis, tps, deps, paths, threat_matches=ti_matches, sbom_components=sbom_comps)
     return {
         "scan_id": sid,
         "historical_data_available": has_obs,

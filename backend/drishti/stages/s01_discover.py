@@ -102,7 +102,7 @@ def _fixture_assets(include_forgotten: bool = False) -> list[dict]:
             "dns_records": [{"rtype": "A", "value": "172.28.0.11"}],
             "cert_info": {"present": False},
             "ports": [{"port": 80, "proto": "tcp", "service": "http", "banner": "Apache httpd 2.4.49"}],
-            "http_meta": {"reachable": True, "url": "http://legacy.demobank.test", "status_code": 200, "title": "Legacy Banking Portal", "headers": {"server": "Apache/2.4.49 (Unix)"}, "scripts": [], "links": [], "meta": {}, "js_urls": [], "body_snippet": "It works! Demo Bank Legacy Portal"},
+            "http_meta": {"reachable": True, "url": "http://legacy.demobank.test", "status_code": 200, "title": "Legacy Banking Portal", "headers": {"server": "Apache/2.4.49 (Unix)"}, "scripts": [], "links": ["http://legacy.demobank.test/admin"], "meta": {}, "js_urls": [], "admin_exposed": True, "observed_paths": ["/", "/admin"], "body_snippet": "It works! Demo Bank Legacy Portal"},
         },
         {
             "fqdn": "ssh.demobank.test", "ip": "172.28.0.12",

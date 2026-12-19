@@ -23,6 +23,7 @@ from drishti.stages import (
 from drishti.services.lookalike_service import sync_lookalike_domains_for_scan
 from drishti.services.notification_service import generate_notifications_for_scan
 from drishti.services.remediation_service import reconcile_remediations_after_scan
+from drishti.services.threat_intel_service import correlate_threat_intelligence
 from drishti.stages.context import ScanContext
 
 logger = logging.getLogger(__name__)
@@ -191,6 +192,11 @@ def run_full_scan(
         _check_lifecycle(ctx, "s08_diff")
         s08_diff.run(ctx)
         ctx.stats["remediation_reconciliation"] = reconcile_remediations_after_scan(db, scan_id)
+        try:
+            ti_corr = correlate_threat_intelligence(db, settings=cfg, scan_id=scan_id)
+            ctx.stats["threat_intel_matches"] = ti_corr["total_active_matches"]
+        except Exception as ti_exc:
+            logger.warning("Post-scan threat-intel correlation skipped non-fatally: %s", type(ti_exc).__name__)
         ctx.stats["notifications_generated"] = generate_notifications_for_scan(db, scan_id)
 
         ctx.stats["duration_sec"] = round(time.perf_counter() - t0, 2)

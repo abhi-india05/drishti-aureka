@@ -1,8 +1,8 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { Bell, CheckCheck, Wrench, Globe, CalendarClock, GitCompare, AlertCircle, RefreshCw, Trash2, Play } from "lucide-react";
+import { Bell, CheckCheck, Wrench, Globe, CalendarClock, GitCompare, AlertCircle, RefreshCw, Trash2, Play, Activity } from "lucide-react";
 import { api } from "../api/client";
 
-type OpsTab = "alerts" | "remediation" | "lookalikes" | "monitoring";
+type OpsTab = "alerts" | "remediation" | "lookalikes" | "monitoring" | "health";
 
 export function OperationsPage({
   scans,
@@ -39,6 +39,9 @@ export function OperationsPage({
   const [compareA, setCompareA] = useState<string>("");
   const [compareB, setCompareB] = useState<string>("");
   const [compareResult, setCompareResult] = useState<any>(null);
+  const [opsHealth, setOpsHealth] = useState<any>(null);
+  const [connectors, setConnectors] = useState<any[]>([]);
+  const [deliveries, setDeliveries] = useState<any[]>([]);
 
   const completedScans = scans.filter((s) => s.status === "completed");
 
@@ -67,6 +70,9 @@ export function OperationsPage({
         setHygiene(await api.getDnsHygiene());
       } else if (activeTab === "monitoring") {
         setSchedules(await api.listSchedules());
+      } else if (activeTab === "health") {
+        const [oh, cs, ds] = await Promise.all([api.getOperationsHealth(), api.getIntegrations(), api.getIntegrationDeliveries()]);
+        setOpsHealth(oh); setConnectors(cs || []); setDeliveries(ds || []);
       }
     } catch (err: any) {
       setError(err?.message || "Failed to load operations data.");
@@ -268,7 +274,8 @@ export function OperationsPage({
           ["alerts", `Alerts & Notifications (${notifData.unread_count} unread)`, Bell],
           ["remediation", "Remediation Workflow", Wrench],
           ["lookalikes", "Lookalikes & DNS Hygiene", Globe],
-          ["monitoring", "Schedules & Scan Compare", CalendarClock]
+          ["monitoring", "Schedules & Scan Compare", CalendarClock],
+          ["health", "Ops Health & SIEM/ITSM", Activity]
         ].map(([k, lbl, Icon]: any) => (
           <button key={k} role="tab" aria-selected={tab === k} onClick={() => { setTab(k); setNotice(null); }} className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium ${tab === k ? "bg-cyan-500/20 text-cyan-300 border border-cyan-500/40" : "bg-slate-900 text-slate-400 hover:text-slate-200"}`}>
             <Icon className="w-3.5 h-3.5" />
@@ -542,6 +549,37 @@ export function OperationsPage({
               </div>
             )}
           </div>
+        </div>
+      )}
+
+      {tab === "health" && (
+        <div className="space-y-4 text-xs">
+          {opsHealth && (
+            <div data-testid="ops-health-grid" className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              <div className="p-3.5 rounded-xl bg-slate-900 border border-slate-800"><p className="text-slate-400 text-[11px]">Database & Schema</p><p className="font-mono font-bold text-emerald-300 mt-1">v{opsHealth.database.schema_version}/{opsHealth.database.expected_schema_version} · {opsHealth.database.journal_mode.toUpperCase()}</p><p className="text-[10px] text-slate-500">{opsHealth.database.coordination_scope}</p></div>
+              <div className="p-3.5 rounded-xl bg-slate-900 border border-slate-800"><p className="text-slate-400 text-[11px]">Audit Chain</p><p className={`font-mono font-bold mt-1 ${opsHealth.audit_chain?.valid ? "text-emerald-300" : "text-red-300"}`}>{opsHealth.audit_chain?.valid ? "VALID" : "BROKEN"} ({opsHealth.audit_chain?.entries ?? 0} rows)</p></div>
+              <div className="p-3.5 rounded-xl bg-slate-900 border border-slate-800"><p className="text-slate-400 text-[11px]">Scheduler & Alerts</p><p className="font-mono text-slate-200 mt-1">{opsHealth.scheduler.active_schedules} schedule(s) · {opsHealth.alerts.pending_unread} unread</p></div>
+              <div className="p-3.5 rounded-xl bg-slate-900 border border-slate-800"><p className="text-slate-400 text-[11px]">TI Feeds & Connectors</p><p className="font-mono text-cyan-300 mt-1">{opsHealth.feeds.healthy}/{opsHealth.feeds.total} feeds · {opsHealth.integrations.test_receiver_active} test receiver</p></div>
+            </div>
+          )}
+          <div className="p-4 rounded-xl bg-slate-900 border border-slate-800 space-y-2.5">
+            <h4 className="font-semibold text-slate-200">SIEM, SOAR & ITSM Integration Connectors</h4>
+            {connectors.map((c) => (
+              <div key={c.connector_key} className="p-3 rounded-lg bg-slate-950 border border-slate-800 flex flex-wrap items-center justify-between gap-2">
+                <div><div className="font-semibold text-cyan-300">{c.name} <span className="font-mono text-[10px] text-slate-400">({c.connector_type} · schema v{c.event_schema_version})</span></div><div className="text-[11px] font-mono text-slate-400">Status: <b>{c.status}</b> · Auth: {c.auth_scheme} · Events: {(c.event_types || []).join(", ")}</div></div>
+                <button onClick={async () => { setError(null); try { const r = await api.testIntegration(c.connector_key, {}); setNotice({ tone: r.delivery.delivery_status === "delivered_test_receiver" ? "success" : "info", text: `Connector '${c.connector_key}' dispatch status: ${r.delivery.delivery_status}${r.delivery.last_error ? ` — ${r.delivery.last_error}` : ""}` }); await loadTab("health"); } catch (err: any) { setError(err?.message || "Test dispatch failed."); } }} className="px-2.5 py-1 rounded bg-indigo-600/70 hover:bg-indigo-500 text-[11px] font-semibold">Send Test Event</button>
+              </div>
+            ))}
+          </div>
+          {deliveries.length > 0 && (
+            <div className="rounded-xl bg-slate-900 border border-slate-800 overflow-x-auto">
+              <h4 className="p-3 font-semibold text-slate-200 border-b border-slate-800">Integration Delivery Logs</h4>
+              <table className="w-full text-left font-mono text-[11px]">
+                <thead className="text-slate-400 border-b border-slate-800"><tr><th className="p-2.5">Connector</th><th>Event</th><th>Mode</th><th>Status</th><th>Signature</th></tr></thead>
+                <tbody className="divide-y divide-slate-800/60">{deliveries.map((d) => (<tr key={d.id}><td className="p-2.5 text-cyan-300">{d.connector_key}</td><td>{d.event_type} (v{d.event_schema_version})</td><td>{d.delivery_mode}</td><td className={d.delivery_status === "delivered_test_receiver" ? "text-emerald-300" : "text-amber-300"}>{d.delivery_status}</td><td className="text-slate-400">{d.signature_preview}</td></tr>))}</tbody>
+              </table>
+            </div>
+          )}
         </div>
       )}
     </div>

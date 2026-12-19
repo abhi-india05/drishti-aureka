@@ -1,4 +1,4 @@
-"""Structural & FastAPI Router Modularization Tests (21 routers / 50 unique routes)."""
+"""Structural & FastAPI Router Modularization Tests (24 routers / 71 unique routes)."""
 
 import ast
 import importlib
@@ -33,6 +33,9 @@ ROUTER_MODULE_NAMES = [
     "drishti.api.routers.remediations",
     "drishti.api.routers.lookalikes",
     "drishti.api.routers.query",
+    "drishti.api.routers.threat_intel",
+    "drishti.api.routers.sbom",
+    "drishti.api.routers.integrations",
 ]
 
 
@@ -50,14 +53,14 @@ def test_main_module_is_thin_and_contains_no_inline_route_decorators():
                 assert not dec_src.startswith("app."), f"Inline route decorator left in main.py: @{dec_src}"
 
 
-def test_all_21_routers_import_cleanly_without_circular_imports():
-    assert len(ALL_ROUTERS) == 21
+def test_all_24_routers_import_cleanly_without_circular_imports():
+    assert len(ALL_ROUTERS) == 24
     for mod_name in ROUTER_MODULE_NAMES:
         mod = importlib.import_module(mod_name)
         assert hasattr(mod, "router"), f"{mod_name} missing router"
 
 
-def test_create_app_factory_registers_50_unique_routes():
+def test_create_app_factory_registers_71_unique_routes():
     fresh_app = create_app()
     seen: list[tuple[str, str]] = []
     for route in fresh_app.routes:
@@ -68,8 +71,8 @@ def test_create_app_factory_registers_50_unique_routes():
         for m in methods:
             if m in ("GET", "POST", "PUT", "PATCH", "DELETE"):
                 seen.append((m, path))
-    assert len(seen) == 50, f"Expected 50 routes, got {len(seen)}: {sorted(seen)}"
-    assert len(set(seen)) == 50, "Duplicate (method, path) route detected!"
+    assert len(seen) == 71, f"Expected 71 routes, got {len(seen)}: {sorted(seen)}"
+    assert len(set(seen)) == 71, "Duplicate (method, path) route detected!"
 
 
 def test_main_compatibility_reexports_preserved():

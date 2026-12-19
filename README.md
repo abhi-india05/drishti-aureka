@@ -73,3 +73,34 @@ cd backend && PYTHONPATH=. python -m pytest tests -v
 # Frontend
 cd frontend && npm test && npm run build && npm audit
 ```
+
+
+---
+
+## Threat Intelligence Foundation (Drishti v1.2)
+
+Drishti v1.2 integrates a passive, evidence-first Threat Intelligence Engine into the existing EASM, vulnerability intelligence, and supply-chain workflow (Schema **v7**, **22** FastAPI routers / **60** routes, **8** UI tabs):
+
+- **Supported IOC Types (`engines/threat_intel_ioc.py`):** IPv4, IPv6, Domain (IDN/Punycode-safe), canonicalized HTTP/HTTPS URL (without visiting), SHA-256, SHA-1, and MD5 hashes, plus validated CISA KEV CVE identifiers. All indicator values are rendered **defanged and non-clickable** in the UI.
+- **Approved Source Adapters (`services/threat_intel_adapters.py`):**
+  - `offline_fixture` — Curated synthetic demonstration IOCs (`data/cache/threat_intel_fixture.json`), clearly marked as synthetic.
+  - `cisa_kev_fixture` — Curated offline CISA KEV catalog snapshot (`data/cache/cisa_kev_fixture.json`).
+  - `cisa_kev_live` — Official public U.S. CISA Known Exploited Vulnerabilities JSON catalog (disabled unless `DRISHTI_TI_LIVE_ENABLED=true`).
+  - `threatfox_public` — Public abuse.ch ThreatFox community IOC feed (CC0, disabled unless `DRISHTI_TI_LIVE_ENABLED=true`).
+- **Feed Configuration & Offline Mode:** Live outbound feeds are **disabled by default** (`DRISHTI_TI_LIVE_ENABLED=false`). Offline mode works 100% air-gapped using `offline_fixture` and `cisa_kev_fixture`. Scheduled feed syncs reuse the v1.1 single-owner `SchedulerLease` (`DRISHTI_TI_SYNC_INTERVAL_MINUTES=360`) and isolate failures per source so feed errors never impact normal scanning.
+- **Correlation & Confidence vs. Relevance (`engines/threat_intel_scoring.py`, `services/threat_intel_service.py`):** Correlates active indicators against observed assets (`exact_ip_match`, `exact_domain_match`, `normalized_domain_match`, `exact_url_match`), third-party vendors (`vendor_associated_context`), explicit technology fingerprints (`technology_associated_context`), and vulnerability findings (`cve_kev_match`). Strictly separates **Source Confidence** (source-supplied or `Unavailable`), **Match Quality**, and **Business Relevance** (explainable additive factors — never fabricated probabilities, never double-counting KEV + CVE severity).
+- **Analyst Review & Governance:** Analysts disposition matches as `confirmed`, `rejected`, `inconclusive`, or `needs_investigation` with immutable `ThreatMatchReview` and hash-chained `AuditLog` entries. Rejecting a match never deletes the underlying IOC or evidence, and re-correlation never silently overwrites analyst decisions.
+- **Data Retention & Expiry:** Indicators past `expires_at` automatically transition to `status="expired"` alongside their linked matches while retaining historical records for auditability.
+- **Security Boundaries & Limitations:** Drishti NEVER accesses dark-web/criminal infrastructure, uses leaked credentials, probes or visits IOC URLs/IPs/domains, or follows untrusted HTTP redirects. Live feed transport enforces HTTPS-only pinned allowlist URLs, public-IP SSRF checks, TLS verification, response size limits, and conservative rate limits. External notification adapters (`email_stub`, `webhook_stub`, `siem_stub`) remain offline stubs. See `reports/DRISHTI_V1_2_DEMO_GUIDE.md` for the complete offline walkthrough.
+
+---
+
+## Final AU Bank Hackathon Release Additions (v1.3 / Master Consolidation)
+
+Building on verified P0, P1, v1.1 (Reliability & Security Hardening), and v1.2 (Threat Intelligence Foundation), the final consolidated hackathon build reaches **Schema v8**, **24 FastAPI routers / 71 routes**, and **9 lazy-loaded UI tabs**:
+
+- **SBOM & Software Supply-Chain Composition (`engines/sbom_engine.py`, `api/routers/sbom.py`, Tab `9. SBOM & Supply Chain`):** Offline CycloneDX 1.4/1.5 & SPDX 2.3 JSON ingestion, direct vs. transitive dependency depth tracking (honestly flagging incomplete transitive graphs), offline OSV/CVE vulnerability matching, license policy flags (`copyleft_review`, `unknown_license`), package typosquatting heuristics (`reqeusts` ~ `requests`), SHA-256 hash correlation into Threat Intelligence (`exact_hash_match`), and upstream-to-downstream supply-chain blast radius.
+- **Asset Ownership Classification & Historical Timeline (`GET /assets/{asset_id}/history`):** Per-scan asset timeline, ownership classification (`confirmed_org`, `probable_org`, `shadow_it`, `vendor_managed`, `unattributed`), change feed, linked findings, SBOM components, and threat matches directly from Tab `2. Assets`.
+- **SIEM / SOAR / ITSM Readiness & Operational Health (`api/routers/integrations.py`, `GET /operations/health`, Tab `7. Ops & Alerts -> Ops Health & SIEM/ITSM`):** Schema-versioned (`1.0`), HMAC-SHA256-signed normalized event envelopes, deduplicated delivery logs, retry handling, a built-in offline **Local Test Receiver**, and honest `unconfigured_external` status for unconfigured third-party connectors.
+- **Threat Intel & NL Query Fixes:** Fixed `normalize_domain()` bare-IP rejection (`else:` branch), fixed `legacy.demobank.test/admin` exact URL correlation (`exact_url_match`), added `exact_hash_match` against SBOM SHA-256 digests, enriched Attack Surface Graph with `ThreatIntel` & `SbomComponent` nodes, enriched Executive Board Brief with TI/SBOM/Remediation posture, and extended deterministic NL exploration to `sbom_component` and `threat_match`.
+- **One-Command Repeatable Offline Demo:** Run `PYTHONPATH=backend python scripts/run_offline_demo.py` or follow `reports/DRISHTI_MASTER_DEMO_GUIDE.md` and `reports/DRISHTI_MASTER_DEMO_SCRIPT.md`.

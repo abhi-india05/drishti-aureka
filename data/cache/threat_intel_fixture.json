@@ -1,0 +1,177 @@
+{
+  "dataset_name": "drishti_curated_offline_fixture",
+  "is_synthetic_fixture": true,
+  "source_type": "offline_fixture",
+  "provenance": "Curated synthetic demonstration indicators shipped with Drishti for 100% offline evaluation. NEVER represents live external threat observations.",
+  "published_at": "2026-12-18T00:00:00Z",
+  "indicators": [
+    {
+      "source_record_id": "FIX-IOC-001",
+      "indicator_type": "ipv4",
+      "value": "172.28.0.11",
+      "threat_category": "web_exploitation_target",
+      "threat_tags": [
+        "apache",
+        "path-traversal",
+        "demo-fixture"
+      ],
+      "first_seen": "2026-12-10T08:00:00Z",
+      "last_seen": "2026-12-18T00:00:00Z",
+      "expires_at": "2027-06-30T00:00:00Z",
+      "source_confidence": 85,
+      "severity": "High",
+      "source_reference": "fixture://drishti/demo/FIX-IOC-001",
+      "metadata": {
+        "synthetic_fixture": true,
+        "campaign": "Demo Lab Apache HTTP Server Scanning Watchlist",
+        "related_product": "http_server"
+      }
+    },
+    {
+      "source_record_id": "FIX-IOC-002",
+      "indicator_type": "domain",
+      "value": "KYC-PARTNER.demobank.test.",
+      "threat_category": "shadow_partner_impersonation",
+      "threat_tags": [
+        "shadow-it",
+        "kyc",
+        "demo-fixture"
+      ],
+      "first_seen": "2026-12-12T10:30:00Z",
+      "last_seen": "2026-12-18T00:00:00Z",
+      "expires_at": "2027-06-30T00:00:00Z",
+      "source_confidence": 75,
+      "severity": "High",
+      "source_reference": "fixture://drishti/demo/FIX-IOC-002",
+      "metadata": {
+        "synthetic_fixture": true,
+        "note": "Curated shadow-partner domain indicator for offline demo correlation"
+      }
+    },
+    {
+      "source_record_id": "FIX-IOC-003",
+      "indicator_type": "domain",
+      "value": "vendor-cdn.demobank.test",
+      "threat_category": "supply_chain_script_skimming",
+      "threat_tags": [
+        "magecart-pattern",
+        "third-party-cdn",
+        "demo-fixture"
+      ],
+      "first_seen": "2026-12-11T09:00:00Z",
+      "last_seen": "2026-12-18T00:00:00Z",
+      "expires_at": "2027-06-30T00:00:00Z",
+      "source_confidence": 80,
+      "severity": "Critical",
+      "source_reference": "fixture://drishti/demo/FIX-IOC-003",
+      "metadata": {
+        "synthetic_fixture": true,
+        "related_vendor": "VendorAnalyticsCDN",
+        "note": "Curated third-party CDN risk indicator for supply-chain correlation demo"
+      }
+    },
+    {
+      "source_record_id": "FIX-IOC-004",
+      "indicator_type": "url",
+      "value": "HTTP://LEGACY.demobank.test:80/admin?debug=1#frag",
+      "threat_category": "exposed_admin_probe",
+      "threat_tags": [
+        "apache",
+        "admin-panel",
+        "demo-fixture"
+      ],
+      "first_seen": "2026-12-14T12:00:00Z",
+      "last_seen": "2026-12-18T00:00:00Z",
+      "expires_at": "2027-06-30T00:00:00Z",
+      "source_confidence": null,
+      "severity": "Medium",
+      "source_reference": "fixture://drishti/demo/FIX-IOC-004",
+      "metadata": {
+        "synthetic_fixture": true,
+        "note": "Demonstrates canonical URL matching with unavailable source confidence"
+      }
+    },
+    {
+      "source_record_id": "FIX-IOC-005",
+      "indicator_type": "ipv6",
+      "value": "2001:0db8:0000:0000:0000:0000:0000:0042",
+      "threat_category": "c2_infrastructure",
+      "threat_tags": [
+        "ipv6",
+        "botnet",
+        "demo-fixture"
+      ],
+      "first_seen": "2026-12-01T00:00:00Z",
+      "last_seen": "2026-12-17T00:00:00Z",
+      "expires_at": "2027-06-30T00:00:00Z",
+      "source_confidence": 70,
+      "severity": "Medium",
+      "source_reference": "fixture://drishti/demo/FIX-IOC-005",
+      "metadata": {
+        "synthetic_fixture": true,
+        "note": "RFC 3849 documentation IPv6 indicator"
+      }
+    },
+    {
+      "source_record_id": "FIX-IOC-006",
+      "indicator_type": "sha256",
+      "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "threat_category": "malicious_js_loader",
+      "threat_tags": [
+        "jquery",
+        "client-side-skimmer",
+        "demo-fixture"
+      ],
+      "first_seen": "2026-12-15T00:00:00Z",
+      "last_seen": "2026-12-18T00:00:00Z",
+      "expires_at": "2027-06-30T00:00:00Z",
+      "source_confidence": 90,
+      "severity": "High",
+      "source_reference": "fixture://drishti/demo/FIX-IOC-006",
+      "metadata": {
+        "synthetic_fixture": true,
+        "related_product": "jquery",
+        "note": "Synthetic SHA-256 indicator with technology tag context"
+      }
+    },
+    {
+      "source_record_id": "FIX-IOC-007",
+      "indicator_type": "sha1",
+      "value": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "threat_category": "web_shell_sample",
+      "threat_tags": [
+        "webshell",
+        "demo-fixture"
+      ],
+      "first_seen": "2026-12-10T00:00:00Z",
+      "last_seen": "2026-12-15T00:00:00Z",
+      "expires_at": "2027-06-30T00:00:00Z",
+      "source_confidence": 65,
+      "severity": "Medium",
+      "source_reference": "fixture://drishti/demo/FIX-IOC-007",
+      "metadata": {
+        "synthetic_fixture": true
+      }
+    },
+    {
+      "source_record_id": "FIX-IOC-008",
+      "indicator_type": "md5",
+      "value": "cccccccccccccccccccccccccccccccc",
+      "threat_category": "legacy_dropper",
+      "threat_tags": [
+        "expired-demo",
+        "demo-fixture"
+      ],
+      "first_seen": "2025-01-01T00:00:00Z",
+      "last_seen": "2025-02-01T00:00:00Z",
+      "expires_at": "2025-06-01T00:00:00Z",
+      "source_confidence": 50,
+      "severity": "Low",
+      "source_reference": "fixture://drishti/demo/FIX-IOC-008",
+      "metadata": {
+        "synthetic_fixture": true,
+        "note": "Intentionally expired indicator for expiry lifecycle testing"
+      }
+    }
+  ]
+}

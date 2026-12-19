@@ -274,5 +274,62 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ question, ...(scanId !== undefined ? { scan_id: scanId } : {}), limit })
     }),
+  getThreatIntelOverview: () => req<any>("/threat-intel/overview"),
+  getThreatIndicators: (params?: { indicator_type?: string; source_name?: string; status?: string; search?: string; limit?: number; offset?: number }) => {
+    const qs = new URLSearchParams();
+    if (params?.indicator_type) qs.set("indicator_type", params.indicator_type);
+    if (params?.source_name) qs.set("source_name", params.source_name);
+    if (params?.status) qs.set("status", params.status);
+    if (params?.search) qs.set("search", params.search);
+    if (params?.limit !== undefined) qs.set("limit", String(params.limit));
+    if (params?.offset !== undefined) qs.set("offset", String(params.offset));
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return req<{ items: any[]; total: number; limit: number; offset: number }>(`/threat-intel/indicators${suffix}`);
+  },
+  getThreatKev: (params?: { search?: string; ransomware_only?: boolean }) => {
+    const qs = new URLSearchParams();
+    if (params?.search) qs.set("search", params.search);
+    if (params?.ransomware_only) qs.set("ransomware_only", "true");
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return req<{ items: any[]; total: number }>(`/threat-intel/kev${suffix}`);
+  },
+  getThreatMatches: (params?: { disposition?: string; match_category?: string; status?: string }) => {
+    const qs = new URLSearchParams();
+    if (params?.disposition) qs.set("disposition", params.disposition);
+    if (params?.match_category) qs.set("match_category", params.match_category);
+    if (params?.status) qs.set("status", params.status);
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return req<{ items: any[]; total: number }>(`/threat-intel/matches${suffix}`);
+  },
+  reviewThreatMatch: (
+    matchId: number,
+    payload: { disposition: "confirmed" | "rejected" | "inconclusive" | "needs_investigation"; reason?: string; notes?: string }
+  ) =>
+    req<any>(`/threat-intel/matches/${matchId}/review`, { method: "PATCH", body: JSON.stringify(payload) }),
+  getThreatFeeds: () => req<any[]>("/threat-intel/feeds"),
+  getThreatFeedRuns: (sourceKey?: string) =>
+    req<any[]>(sourceKey ? `/threat-intel/feeds/runs?source_key=${encodeURIComponent(sourceKey)}` : "/threat-intel/feeds/runs"),
+  updateThreatFeed: (sourceKey: string, payload: { enabled?: boolean; sync_interval_minutes?: number }) =>
+    req<any>(`/threat-intel/feeds/${encodeURIComponent(sourceKey)}`, { method: "PATCH", body: JSON.stringify(payload) }),
+  syncThreatFeeds: (payload: { source_key?: string; correlate?: boolean } = {}) =>
+    req<any>("/threat-intel/feeds/sync", { method: "POST", body: JSON.stringify({ correlate: true, ...payload }) }),
+  correlateThreatIntel: (scanId?: number) =>
+    req<any>(scanId !== undefined ? `/threat-intel/correlate?scan_id=${scanId}` : "/threat-intel/correlate", { method: "POST" }),
+  getAssetHistory: (assetId: number) => req<any>(`/assets/${assetId}/history`),
+  getSbom: () => req<any>("/sbom"),
+  ingestSbom: (payload: { payload: any; asset_id?: number; third_party_id?: number; name_override?: string }) =>
+    req<any>("/sbom/ingest", { method: "POST", body: JSON.stringify(payload) }),
+  ingestDemoSbom: () => req<any>("/sbom/ingest-demo", { method: "POST" }),
+  getSbomBlastRadius: (componentId: number) => req<any>(`/sbom/blast-radius/${componentId}`),
+  getIntegrations: () => req<any[]>("/integrations"),
+  updateIntegration: (connectorKey: string, payload: { enabled?: boolean; test_mode?: boolean; target_url?: string }) =>
+    req<any>(`/integrations/${encodeURIComponent(connectorKey)}`, { method: "PATCH", body: JSON.stringify(payload) }),
+  testIntegration: (connectorKey: string, payload: { event_type?: string; entity_key?: string; severity?: string; summary?: string } = {}) =>
+    req<any>(`/integrations/${encodeURIComponent(connectorKey)}/test`, { method: "POST", body: JSON.stringify(payload) }),
+  getIntegrationDeliveries: (connectorKey?: string) =>
+    req<any[]>(connectorKey ? `/integrations/deliveries?connector_key=${encodeURIComponent(connectorKey)}` : "/integrations/deliveries"),
+  retryIntegrationDelivery: (logId: number) =>
+    req<any>(`/integrations/deliveries/${logId}/retry`, { method: "POST" }),
+  getOperationsHealth: () => req<any>("/operations/health"),
   getAudit: () => req<any>("/audit")
 };

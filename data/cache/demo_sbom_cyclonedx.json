@@ -1,0 +1,110 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.5",
+  "version": 1,
+  "metadata": {
+    "timestamp": "2026-12-19T00:00:00Z",
+    "properties": [
+      {
+        "name": "drishti:synthetic_fixture",
+        "value": "true"
+      },
+      {
+        "name": "drishti:asset_fqdn",
+        "value": "netbanking.demobank.test"
+      },
+      {
+        "name": "drishti:vendor_name",
+        "value": "VendorAnalyticsCDN"
+      },
+      {
+        "name": "drishti:provenance",
+        "value": "Curated synthetic CycloneDX SBOM for offline AU Bank Hackathon demonstration."
+      }
+    ],
+    "component": {
+      "type": "application",
+      "bom-ref": "pkg:npm/demobank-netbanking-web@2.4.0",
+      "name": "demobank-netbanking-web",
+      "version": "2.4.0",
+      "purl": "pkg:npm/demobank-netbanking-web@2.4.0"
+    }
+  },
+  "components": [
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/jquery@3.4.1",
+      "name": "jquery",
+      "version": "3.4.1",
+      "purl": "pkg:npm/jquery@3.4.1",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/lodash@4.17.15",
+      "name": "lodash",
+      "version": "4.17.15",
+      "purl": "pkg:npm/lodash@4.17.15",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/analytics-widget-sdk@1.2.0",
+      "name": "analytics-widget-sdk",
+      "version": "1.2.0",
+      "purl": "pkg:npm/analytics-widget-sdk@1.2.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "GPL-3.0-only"
+          }
+        }
+      ],
+      "supplier": {
+        "name": "VendorAnalyticsCDN"
+      }
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:pypi/reqeusts@2.31.0",
+      "name": "reqeusts",
+      "version": "2.31.0",
+      "purl": "pkg:pypi/reqeusts@2.31.0",
+      "licenses": []
+    }
+  ],
+  "dependencies": [
+    {
+      "ref": "pkg:npm/demobank-netbanking-web@2.4.0",
+      "dependsOn": [
+        "pkg:npm/jquery@3.4.1",
+        "pkg:npm/analytics-widget-sdk@1.2.0",
+        "pkg:pypi/reqeusts@2.31.0"
+      ]
+    },
+    {
+      "ref": "pkg:npm/analytics-widget-sdk@1.2.0",
+      "dependsOn": [
+        "pkg:npm/lodash@4.17.15"
+      ]
+    }
+  ]
+}
