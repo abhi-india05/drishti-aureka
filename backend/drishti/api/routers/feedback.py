@@ -2,7 +2,8 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
 from drishti.api.auth import AuthenticatedPrincipal, require_role
-from drishti.api.dependencies import get_db, scope_org_and_domains
+from drishti.api.dependencies import get_db, get_request_settings, scope_org_and_domains
+from drishti.core.config import Settings
 from drishti.api.schemas import FeedbackRequest, FeedbackReviewRequest
 from drishti.services.feedback_service import (
     get_asset_feedback_summary,
@@ -18,9 +19,10 @@ router = APIRouter(tags=["feedback"])
 def submit_feedback(
     req: FeedbackRequest,
     db: Session = Depends(get_db),
+    cfg: Settings = Depends(get_request_settings),
     principal: AuthenticatedPrincipal = require_role("analyst"),
 ):
-    org_name, domains = scope_org_and_domains()
+    org_name, domains = scope_org_and_domains(settings=cfg)
     return submit_asset_feedback(
         db,
         req,

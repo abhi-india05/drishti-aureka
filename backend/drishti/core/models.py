@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 from typing import Optional
 from sqlalchemy import (
-    Boolean, DateTime, Float, ForeignKey, Integer, JSON, String, Text, UniqueConstraint
+    Boolean, DateTime, Float, ForeignKey, Integer, JSON, String, Text, UniqueConstraint, text
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -22,6 +22,11 @@ class Scan(Base):
     started_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     finished_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
     stats: Mapped[dict] = mapped_column(JSON, default=dict)
+    worker_owner: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    cancel_requested: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("0"))
+    cancel_requested_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    cancel_requested_by: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    heartbeat_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
 
 
 class AuditLog(Base):
@@ -300,6 +305,9 @@ class NotificationPreference(Base):
 class Notification(Base):
     """Deduplicated security monitoring alert with read/unread & delivery retry tracking (Work Package B)."""
     __tablename__ = "notifications"
+    __table_args__ = (
+        UniqueConstraint("dedup_key", "channel", name="uq_notifications_dedup_channel"),
+    )
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     dedup_key: Mapped[str] = mapped_column(String(255), index=True)
     scan_id: Mapped[Optional[int]] = mapped_column(ForeignKey("scans.id"), nullable=True, index=True)
@@ -383,3 +391,27 @@ class LookalikeDomain(Base):
     last_seen_scan: Mapped[Optional[int]] = mapped_column(ForeignKey("scans.id"), nullable=True)
     audit_log_id: Mapped[Optional[int]] = mapped_column(ForeignKey("audit_log.id"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class ScanLease(Base):
+    """Database-backed cross-process exclusive scan reservation and worker ownership lease (v1.1 WP3/WP4)."""
+    __tablename__ = "scan_leases"
+    slot_name: Mapped[str] = mapped_column(String(32), primary_key=True, default="active_scan")
+    scan_id: Mapped[Optional[int]] = mapped_column(ForeignKey("scans.id"), nullable=True)
+    owner_id: Mapped[str] = mapped_column(String(128))
+    acquired_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    heartbeat_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    expires_at: Mapped[datetime] = mapped_column(DateTime, index=True)
+    cancel_requested: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("0"))
+    cancel_requested_by: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    cancel_requested_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+
+
+class SchedulerLease(Base):
+    """Database-backed single-owner scheduler lease preventing multi-process duplicate ticks (v1.1 WP7)."""
+    __tablename__ = "scheduler_leases"
+    lease_name: Mapped[str] = mapped_column(String(64), primary_key=True, default="global_scheduler")
+    owner_id: Mapped[str] = mapped_column(String(128))
+    acquired_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    heartbeat_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    expires_at: Mapped[datetime] = mapped_column(DateTime, index=True)

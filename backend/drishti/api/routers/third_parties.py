@@ -2,7 +2,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from drishti.api.auth import AuthenticatedPrincipal, require_role
-from drishti.api.dependencies import get_db, scope_org_and_domains
+from drishti.api.dependencies import get_db, get_request_settings, scope_org_and_domains
+from drishti.core.config import Settings
 from drishti.core.models import (
     ApiEndpoint, Asset, Dependency, EntityObservation, Finding, Scan, Technology, ThirdParty,
 )
@@ -92,6 +93,7 @@ def vendor_blast_radius(
     scan_id: int | None = Query(default=None),
     scan: int | None = Query(default=None),
     db: Session = Depends(get_db),
+    cfg: Settings = Depends(get_request_settings),
     _principal: AuthenticatedPrincipal = require_role("viewer"),
 ):
     sid = resolve_scan_param(scan_id, scan)
@@ -102,7 +104,7 @@ def vendor_blast_radius(
     apis = active_at_scan(db.query(ApiEndpoint), ApiEndpoint, sid)
     deps = active_at_scan(db.query(Dependency), Dependency, sid)
     tps, _ = third_parties_at_scan(db, sid, deps)
-    org_name, _ = scope_org_and_domains()
+    org_name, _ = scope_org_and_domains(settings=cfg)
     G, _ = build_attack_surface_graph(org_name, assets, techs, findings, apis, tps, deps, [])
     res = compute_vendor_blast_radius(G, vendor_id, assets, findings)
     res["scan_id"] = sid

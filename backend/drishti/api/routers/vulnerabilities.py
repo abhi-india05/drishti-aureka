@@ -2,7 +2,8 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
 from drishti.api.auth import AuthenticatedPrincipal, require_role
-from drishti.api.dependencies import get_db, resolve_settings
+from drishti.api.dependencies import get_db, get_request_settings
+from drishti.core.config import Settings
 from drishti.core.models import Asset, CveRecord, Finding, Technology
 from drishti.engines.compliance import load_compliance_config, normalize_compliance_tags
 from drishti.services.temporal import active_at_scan, resolve_scan_param, validate_completed_scan
@@ -15,11 +16,12 @@ def list_vulnerabilities(
     scan_id: int | None = Query(default=None),
     scan: int | None = Query(default=None),
     db: Session = Depends(get_db),
+    cfg: Settings = Depends(get_request_settings),
     _principal: AuthenticatedPrincipal = require_role("viewer"),
 ):
     sid = resolve_scan_param(scan_id, scan)
     validate_completed_scan(db, sid)
-    comp_cfg = load_compliance_config(resolve_settings().cache_dir)
+    comp_cfg = load_compliance_config(cfg.cache_dir)
 
     findings = sorted(active_at_scan(db.query(Finding), Finding, sid), key=lambda a: (-float(a.risk_score or 0.0), a.id))
     asset_map = {a.id: a.fqdn for a in active_at_scan(db.query(Asset), Asset, sid)}

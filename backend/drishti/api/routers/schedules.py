@@ -2,7 +2,8 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
 from drishti.api.auth import AuthenticatedPrincipal, require_role
-from drishti.api.dependencies import get_db, resolve_settings
+from drishti.api.dependencies import get_db, get_request_settings
+from drishti.core.config import Settings
 from drishti.api.schemas import ScheduleCreateRequest, ScheduleUpdateRequest
 from drishti.services.scheduler_service import (
     create_schedule,
@@ -70,12 +71,13 @@ def trigger_schedule(
     schedule_id: int,
     wait: bool = Query(default=False),
     db: Session = Depends(get_db),
+    cfg: Settings = Depends(get_request_settings),
     principal: AuthenticatedPrincipal = require_role("admin"),
 ):
     return trigger_schedule_now(
         db,
         schedule_id,
-        settings=resolve_settings(),
+        settings=cfg,
         wait=wait,
         actor=principal.principal,
     )

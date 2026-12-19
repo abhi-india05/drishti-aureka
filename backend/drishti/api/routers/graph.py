@@ -2,7 +2,8 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
 from drishti.api.auth import AuthenticatedPrincipal, require_role
-from drishti.api.dependencies import get_db, scope_org_and_domains
+from drishti.api.dependencies import get_db, get_request_settings, scope_org_and_domains
+from drishti.core.config import Settings
 from drishti.core.models import (
     ApiEndpoint, Asset, AttackPath, Dependency, EntityObservation, Finding, Scan, Technology,
 )
@@ -19,6 +20,7 @@ def get_graph(
     scan_id: int | None = Query(default=None),
     scan: int | None = Query(default=None),
     db: Session = Depends(get_db),
+    cfg: Settings = Depends(get_request_settings),
     _principal: AuthenticatedPrincipal = require_role("viewer"),
 ):
     requested_sid = resolve_scan_param(scan_id, scan)
@@ -37,7 +39,7 @@ def get_graph(
     tps, tp_hist_avail = third_parties_at_scan(db, sid, deps)
     paths = db.query(AttackPath).filter(AttackPath.scan_id == sid).all() if sid else []
     has_obs = bool(sid and db.query(EntityObservation.id).filter_by(scan_id=sid).first() is not None)
-    org_name, _ = scope_org_and_domains()
+    org_name, _ = scope_org_and_domains(settings=cfg)
 
     _, cy = build_attack_surface_graph(org_name, assets, techs, findings, apis, tps, deps, paths)
     return {

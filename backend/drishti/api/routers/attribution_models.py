@@ -2,7 +2,8 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from drishti.api.auth import AuthenticatedPrincipal, require_role
-from drishti.api.dependencies import get_db, scope_org_and_domains
+from drishti.api.dependencies import get_db, get_request_settings, scope_org_and_domains
+from drishti.core.config import Settings
 from drishti.api.schemas import RetrainRequest
 from drishti.engines.model_registry import (
     RetrainingUnavailableError,
@@ -18,9 +19,10 @@ router = APIRouter(tags=["attribution_models"])
 def retrain_attribution(
     req: RetrainRequest = RetrainRequest(),
     db: Session = Depends(get_db),
+    cfg: Settings = Depends(get_request_settings),
     principal: AuthenticatedPrincipal = require_role("lead_analyst"),
 ):
-    org_name, domains = scope_org_and_domains()
+    org_name, domains = scope_org_and_domains(settings=cfg)
     reviewer = principal.actor_override if principal.actor_override else (req.reviewer.strip() or "analyst")
     try:
         return retrain_and_persist_attribution_model(

@@ -326,6 +326,69 @@ def _m0005_p2_ops_workflow_tables(conn: sqlite3.Connection) -> None:
     conn.execute("CREATE INDEX IF NOT EXISTS ix_lookalike_domains_status ON lookalike_domains(status)")
 
 
+def _m0006_v1_1_hardening_leases_and_constraints(conn: sqlite3.Connection) -> None:
+    """Additive v1.1 hardening: cross-process scan/scheduler leases, scan cancellation fields, and notification uniqueness."""
+    if _table_exists(conn, "scans"):
+        scan_cols = [
+            ("worker_owner", "VARCHAR(128)"),
+            ("cancel_requested", "BOOLEAN NOT NULL DEFAULT 0"),
+            ("cancel_requested_at", "DATETIME"),
+            ("cancel_requested_by", "VARCHAR(64)"),
+            ("heartbeat_at", "DATETIME"),
+        ]
+        for col, ddl in scan_cols:
+            if not _column_exists(conn, "scans", col):
+                conn.execute(f"ALTER TABLE scans ADD COLUMN {col} {ddl}")
+
+    conn.execute(
+        '''
+        CREATE TABLE IF NOT EXISTS scan_leases (
+            slot_name VARCHAR(32) PRIMARY KEY,
+            scan_id INTEGER REFERENCES scans(id),
+            owner_id VARCHAR(128) NOT NULL,
+            acquired_at DATETIME NOT NULL,
+            heartbeat_at DATETIME NOT NULL,
+            expires_at DATETIME NOT NULL,
+            cancel_requested BOOLEAN NOT NULL DEFAULT 0,
+            cancel_requested_by VARCHAR(64),
+            cancel_requested_at DATETIME
+        )
+        '''
+    )
+    conn.execute("CREATE INDEX IF NOT EXISTS ix_scan_leases_expires_at ON scan_leases(expires_at)")
+
+    conn.execute(
+        '''
+        CREATE TABLE IF NOT EXISTS scheduler_leases (
+            lease_name VARCHAR(64) PRIMARY KEY,
+            owner_id VARCHAR(128) NOT NULL,
+            acquired_at DATETIME NOT NULL,
+            heartbeat_at DATETIME NOT NULL,
+            expires_at DATETIME NOT NULL
+        )
+        '''
+    )
+    conn.execute("CREATE INDEX IF NOT EXISTS ix_scheduler_leases_expires_at ON scheduler_leases(expires_at)")
+
+    if _table_exists(conn, "notifications"):
+        # Deduplicate legacy rows before enforcing uniqueness. The DELETE is only safe
+        # when the FK parent tables exist: migration-only/partial databases have no base
+        # schema, and SQLite resolves notifications' FK parents on DELETE (even for an
+        # empty table), raising "no such table: main.change_events".
+        if _table_exists(conn, "scans") and _table_exists(conn, "change_events"):
+            conn.execute(
+                '''
+                DELETE FROM notifications
+                WHERE id NOT IN (
+                    SELECT MIN(id) FROM notifications GROUP BY dedup_key, channel
+                )
+                '''
+            )
+        conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS uq_notifications_dedup_channel ON notifications(dedup_key, channel)"
+        )
+
+
 # Pin canonical Day-1 definition hashes so legacy Day-1 DBs pass ONLY while code is unmodified.
 _M1_DEF_HASH = hashlib.sha256(_canonical_source(_m0001_p0_baseline).encode("utf-8")).hexdigest()
 _M2_DEF_HASH = hashlib.sha256(_canonical_source(_m0002_p1_feedback_and_models).encode("utf-8")).hexdigest()
@@ -355,6 +418,7 @@ MIGRATIONS: tuple[Migration, ...] = (
     ),
     Migration(4, "p1_day2_feedback_workflow", _m0004_p1_day2_feedback_workflow),
     Migration(5, "p2_ops_workflow_tables", _m0005_p2_ops_workflow_tables),
+    Migration(6, "v1_1_hardening_leases_and_constraints", _m0006_v1_1_hardening_leases_and_constraints),
 )
 
 

@@ -13,6 +13,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from fastapi import HTTPException
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from drishti.core.audit_helper import append_audit_event
@@ -219,8 +220,12 @@ def create_notification_dedup(
     res = adapter.deliver(notif, pref)
     notif.delivery_status = res.status
     notif.last_error = res.error
-    db.add(notif)
-    db.flush()
+    try:
+        with db.begin_nested():
+            db.add(notif)
+            db.flush()
+    except IntegrityError:
+        return None
     if commit:
         db.commit()
     return notif

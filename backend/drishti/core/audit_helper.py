@@ -1,22 +1,35 @@
-"""Serialized, tamper-evident SHA-256 hash-chained AuditLog writer (SEC-03 & TD-06 fix)."""
+"""Serialized, tamper-evident SHA-256 hash-chained AuditLog writer (v1.1 WP5 hardened).
+
+Integrity invariants:
+* Distinguishes genuine SQLite lock/busy contention from unrelated database errors
+  (e.g., missing table, disk I/O, readonly database, corruption) which always propagate.
+* Uses isolated ``BEGIN IMMEDIATE`` transactions for cross-process hash-chain ordering.
+* Never commits unrelated pending ORM changes on a caller's SQLAlchemy session.
+"""
 
 from __future__ import annotations
 
 import hashlib
+import random
 import sqlite3
 import threading
+import time
 from datetime import datetime, timezone
 from sqlalchemy import desc
 from sqlalchemy.orm import Session
 from drishti.core.models import AuditLog
 
 _AUDIT_CHAIN_LOCK = threading.RLock()
+_LOCK_PROBE_TIMEOUT_MS = 350
+_MAX_CONTENTION_RETRIES = 6
 
-# Short probe used to detect whether the caller's own session already holds the
-# SQLite write lock. Using the full 30s contention timeout here would stall every
-# guard call for the whole busy_timeout before falling back (observed: a single
-# fixture scan taking 5+ minutes instead of ~2 seconds).
-_LOCK_PROBE_TIMEOUT_MS = 750
+
+def is_sqlite_lock_error(exc: BaseException) -> bool:
+    """Returns True strictly for transient SQLite lock/busy contention errors."""
+    if not isinstance(exc, sqlite3.OperationalError):
+        return False
+    msg = str(exc).lower()
+    return ("locked" in msg) or ("busy" in msg)
 
 
 def _sqlite_db_path(db: Session) -> str | None:
@@ -55,14 +68,7 @@ def _append_via_isolated_sqlite(
     *,
     busy_timeout_ms: int = 30000,
 ) -> tuple[int, datetime, str, str]:
-    """Atomically appends one audit row inside BEGIN IMMEDIATE on an isolated SQLite connection.
-
-    Prevents both cross-thread/cross-process prev_hash fork races (SEC-03) and premature commits
-    of a caller's outer SQLAlchemy transaction (TD-06).
-
-    ``busy_timeout_ms`` may be shortened by the caller to probe for an already-held write
-    lock without stalling for the full contention timeout.
-    """
+    """Atomically appends one audit row inside BEGIN IMMEDIATE on an isolated SQLite connection."""
     conn = sqlite3.connect(db_path, timeout=max(0.001, busy_timeout_ms / 1000.0), isolation_level=None)
     try:
         conn.execute(f"PRAGMA busy_timeout={int(busy_timeout_ms)};")
@@ -72,7 +78,6 @@ def _append_via_isolated_sqlite(
         prev_hash = str(row[0]) if row else ("0" * 64)
         ts = datetime.now(timezone.utc).replace(microsecond=0)
         row_hash = _compute_row_hash(prev_hash, ts, action, target, technique, bool(allowed), reason)
-        # Store naive UTC string matching SQLAlchemy's SQLite DateTime format
         ts_naive_str = ts.replace(tzinfo=None).strftime("%Y-%m-%d %H:%M:%S")
         cur = conn.execute(
             """
@@ -92,6 +97,31 @@ def _append_via_isolated_sqlite(
         conn.close()
 
 
+def _append_via_isolated_sqlite_with_retry(
+    db_path: str,
+    action: str,
+    target: str,
+    technique: str,
+    allowed: bool,
+    reason: str,
+    *,
+    busy_timeout_ms: int = 30000,
+) -> tuple[int, datetime, str, str]:
+    last_exc: sqlite3.OperationalError | None = None
+    for attempt in range(_MAX_CONTENTION_RETRIES):
+        try:
+            return _append_via_isolated_sqlite(
+                db_path, action, target, technique, allowed, reason, busy_timeout_ms=busy_timeout_ms
+            )
+        except sqlite3.OperationalError as exc:
+            if not is_sqlite_lock_error(exc):
+                raise
+            last_exc = exc
+            time.sleep(0.02 * (attempt + 1) + random.uniform(0.0, 0.02))
+    assert last_exc is not None
+    raise last_exc
+
+
 def _append_via_session(
     db: Session,
     action: str,
@@ -100,7 +130,7 @@ def _append_via_session(
     allowed: bool,
     safe_reason: str,
 ) -> AuditLog:
-    """Appends the audit row inside the caller's transaction (no flush/commit here)."""
+    """Appends the audit row inside the caller's active transaction using flush() only (never commit())."""
     last = db.query(AuditLog).order_by(desc(AuditLog.id)).first()
     prev_hash = last.row_hash if last else ("0" * 64)
     ts = datetime.now(timezone.utc).replace(microsecond=0)
@@ -122,6 +152,10 @@ def _append_via_session(
     return entry
 
 
+def _session_has_pending_orm_changes(db: Session) -> bool:
+    return bool(db.new or db.dirty or db.deleted)
+
+
 def append_audit_event(
     db: Session,
     action: str,
@@ -133,14 +167,7 @@ def append_audit_event(
     commit: bool = False,
     preserve_reason: bool = False,
 ) -> AuditLog:
-    """Appends a serialized hash-chained row to audit_log compatible with verify_audit_chain().
-
-    * When ``commit=True`` on file-backed SQLite, uses an isolated ``BEGIN IMMEDIATE`` write
-      connection so concurrent threads/processes never fork ``prev_hash`` AND caller ORM
-      state is never prematurely committed.
-    * When ``commit=False`` (caller binds FK to ``entry.id`` inside its own transaction),
-      serializes with ``_AUDIT_CHAIN_LOCK`` on ``db`` and flushes cleanly.
-    """
+    """Appends a serialized hash-chained row to audit_log compatible with verify_audit_chain()."""
     safe_reason = str(reason) if preserve_reason else str(reason).replace("\r", " ").replace("\n", " ")[:240]
 
     with _AUDIT_CHAIN_LOCK:
@@ -151,60 +178,32 @@ def append_audit_event(
                     db_path, action, target, technique, bool(allowed), safe_reason,
                     busy_timeout_ms=_LOCK_PROBE_TIMEOUT_MS,
                 )
-            except sqlite3.OperationalError:
-                # The caller's session may still hold this database's write lock
-                # (rows flushed but not yet committed - db.new/dirty are already
-                # empty at that point, so the ORM cannot see it). BEGIN IMMEDIATE on
-                # an isolated connection would otherwise block for the full contention
-                # timeout and raise "database is locked".
-                #
-                # Only fall back when the session is itself inside a transaction AND we
-                # already hold the process-wide chain lock; that makes the caller's own
-                # transaction the correct place to record the row (no prev_hash fork is
-                # possible because this thread holds _AUDIT_CHAIN_LOCK).
+            except sqlite3.OperationalError as exc:
+                if not is_sqlite_lock_error(exc):
+                    raise
                 if db.in_transaction():
-                    entry = _append_via_session(
-                        db, action, target, technique, allowed, safe_reason
-                    )
-                    db.commit()
-                    return entry
-                # Not our lock: genuine cross-process contention. Retry with the full
-                # busy timeout rather than silently degrading the serialization guarantee.
-                new_id, ts, prev_hash, row_hash = _append_via_isolated_sqlite(
-                    db_path, action, target, technique, bool(allowed), safe_reason
-                )
-            else:
-                # Refresh caller's read snapshot ONLY when it holds no uncommitted ORM changes
-                if not db.new and not db.dirty and not db.deleted:
-                    db.rollback()
-                return AuditLog(
-                    id=new_id,
-                    ts=ts,
-                    action=action,
-                    target=target,
-                    technique=technique,
-                    allowed=bool(allowed),
-                    reason=safe_reason,
-                    prev_hash=prev_hash,
-                    row_hash=row_hash,
+                    return _append_via_session(db, action, target, technique, allowed, safe_reason)
+                new_id, ts, prev_hash, row_hash = _append_via_isolated_sqlite_with_retry(
+                    db_path, action, target, technique, bool(allowed), safe_reason,
+                    busy_timeout_ms=30000,
                 )
 
-        last = db.query(AuditLog).order_by(desc(AuditLog.id)).first()
-        prev_hash = last.row_hash if last else ("0" * 64)
-        ts = datetime.now(timezone.utc).replace(microsecond=0)
-        row_hash = _compute_row_hash(prev_hash, ts, action, target, technique, bool(allowed), safe_reason)
-        entry = AuditLog(
-            ts=ts,
-            action=action,
-            target=target,
-            technique=technique,
-            allowed=bool(allowed),
-            reason=safe_reason,
-            prev_hash=prev_hash,
-            row_hash=row_hash,
-        )
-        db.add(entry)
-        db.flush()
-        if commit:
+            if not _session_has_pending_orm_changes(db) and not db.in_transaction():
+                db.expire_all()
+            return AuditLog(
+                id=new_id,
+                ts=ts,
+                action=action,
+                target=target,
+                technique=technique,
+                allowed=bool(allowed),
+                reason=safe_reason,
+                prev_hash=prev_hash,
+                row_hash=row_hash,
+            )
+
+        caller_had_txn = _session_has_pending_orm_changes(db) or db.in_transaction()
+        entry = _append_via_session(db, action, target, technique, allowed, safe_reason)
+        if commit and not caller_had_txn:
             db.commit()
         return entry

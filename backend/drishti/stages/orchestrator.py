@@ -3,7 +3,9 @@ import threading
 import time
 from datetime import datetime, timezone
 from sqlalchemy.orm import Session
+from drishti.core.audit_helper import append_audit_event
 from drishti.core.config import Settings, get_settings
+from drishti.core.coordination import release_scan_lease, renew_scan_lease
 from drishti.core.models import (
     ApiEndpoint, Asset, Dependency, EntityObservation, Finding, Scan, Technology, ThirdParty,
 )
@@ -37,28 +39,25 @@ class ScanTimeoutError(TimeoutError):
 def _check_lifecycle(ctx: ScanContext, stage_name: str) -> None:
     if ctx.cancel_event is not None and ctx.cancel_event.is_set():
         raise ScanCancelledError(f"Scan #{ctx.scan_id} cancelled before stage {stage_name}.")
+    if ctx.worker_owner:
+        db_cancel = renew_scan_lease(
+            ctx.db,
+            scan_id=ctx.scan_id,
+            owner_id=ctx.worker_owner,
+            ttl_sec=ctx.lease_ttl_sec,
+        )
+        if db_cancel:
+            raise ScanCancelledError(f"Scan #{ctx.scan_id} cancelled via database signal before stage {stage_name}.")
     if ctx.deadline_monotonic is not None and time.monotonic() > ctx.deadline_monotonic:
         raise ScanTimeoutError(f"Scan #{ctx.scan_id} exceeded timeout before stage {stage_name}.")
 
 
 def _retire_findings_for_gone_assets(db: Session, scan_id: int) -> int:
-    """Retires asset-scoped findings whose asset disappeared from this scan.
-
-    ``s02_attribute_env`` only iterates *active* assets, and unlike CVE/JS findings
-    (retired by ``s04_tech_cve``), asset-derived findings such as ``exposed_nonprod``
-    were never retired. They therefore stayed ``status="active"`` after the host was
-    decommissioned, were snapshotted as still-applicable observations, and blocked
-    remediation reconciliation from ever verifying the fix.
-
-    Findings are only retired when their owning asset is ``gone`` - never on the
-    basis of the finding merely being absent for an asset that is still active.
-    """
     gone_asset_ids = {
         a.id for a in db.query(Asset).filter(Asset.status == "gone").all()
     }
     if not gone_asset_ids:
         return 0
-
     stale = (
         db.query(Finding)
         .filter(Finding.status == "active", Finding.asset_id.in_(gone_asset_ids))
@@ -73,7 +72,6 @@ def _retire_findings_for_gone_assets(db: Session, scan_id: int) -> int:
 
 
 def _persist_scan_observations(db: Session, scan_id: int) -> None:
-    """Persists immutable per-scan presence and state snapshots idempotently."""
     for entity_type, model in (
         ("asset", Asset), ("technology", Technology), ("api", ApiEndpoint),
         ("finding", Finding), ("dependency", Dependency),
@@ -128,6 +126,7 @@ def run_full_scan(
     fixture_extra_forgotten: bool = False,
     *,
     existing_scan_id: int | None = None,
+    worker_owner: str | None = None,
     cancel_event: threading.Event | None = None,
     timeout_sec: int | None = None,
 ) -> Scan:
@@ -140,12 +139,14 @@ def run_full_scan(
         if scan is None:
             raise ValueError(f"Pre-created scan #{existing_scan_id} not found.")
         scan_id = scan.id
+        owner = worker_owner or scan.worker_owner
     else:
-        scan = Scan(mode=mode, status="running", stats={})
+        scan = Scan(mode=mode, status="running", stats={}, worker_owner=worker_owner)
         db.add(scan)
         db.commit()
         db.refresh(scan)
         scan_id = scan.id
+        owner = worker_owner
 
     try:
         guard = ScopeGuard(cfg.scope_file, cfg.scope_secret, db)
@@ -159,6 +160,8 @@ def run_full_scan(
             settings=cfg,
             llm=llm,
             fixture_extra_forgotten=fixture_extra_forgotten,
+            worker_owner=owner,
+            lease_ttl_sec=cfg.scan_lease_ttl_sec,
             cancel_event=cancel_event,
             deadline_monotonic=deadline,
         )
@@ -176,8 +179,10 @@ def run_full_scan(
         _check_lifecycle(ctx, "s06_risk_paths")
         s06_risk_paths.run(ctx)
 
-        _check_lifecycle(ctx, "persist_observations")
+        _check_lifecycle(ctx, "retire_gone_asset_findings")
         _retire_findings_for_gone_assets(db, scan_id)
+
+        _check_lifecycle(ctx, "persist_observations")
         _persist_scan_observations(db, scan_id)
         _check_lifecycle(ctx, "lookalike_watch")
         ctx.stats["lookalikes_tracked"] = sync_lookalike_domains_for_scan(
@@ -198,7 +203,7 @@ def run_full_scan(
         logger.info("Scan #%s completed in %.2fs", scan_id, ctx.stats["duration_sec"], extra={"scan_id": scan_id})
         return scan
     except ScanCancelledError:
-        logger.warning("Scan #%s cancelled by operator", scan_id, extra={"scan_id": scan_id})
+        logger.warning("Scan #%s cancellation confirmed by owning worker %s", scan_id, owner, extra={"scan_id": scan_id})
         try:
             db.rollback()
             cancelled_scan = db.get(Scan, scan_id)
@@ -207,9 +212,20 @@ def run_full_scan(
                 cancelled_scan.finished_at = datetime.now(timezone.utc)
                 cancelled_scan.stats = {
                     "error_code": "scan_cancelled",
-                    "error": "Scan was cancelled by request.",
+                    "error": "Scan cancellation confirmed by owning worker.",
+                    "cancellation_confirmed": True,
+                    "confirmed_by_worker": owner,
                     "duration_sec": round(time.perf_counter() - t0, 2),
                 }
+                append_audit_event(
+                    db,
+                    action="scan_cancelled_confirmed",
+                    target=f"scan:{scan_id}",
+                    technique="operator_control",
+                    allowed=True,
+                    reason=f"worker={owner or 'local'}; cooperative cancellation confirmed",
+                    commit=False,
+                )
                 db.commit()
         except Exception:
             db.rollback()
@@ -253,3 +269,9 @@ def run_full_scan(
             except Exception:
                 pass
         raise
+    finally:
+        if owner:
+            try:
+                release_scan_lease(db, scan_id=scan_id, owner_id=owner)
+            except Exception:
+                logger.warning("Failed to release scan lease for scan #%s", scan_id)

@@ -186,7 +186,11 @@ def test_legacy_day1_volume_upgrades_to_v4_without_rewriting_history(tmp_path: P
         conn.commit()
 
         res = run_sqlite_migrations(conn, db_path=db_file, create_backup=True)
-        assert res["applied"] == ["0004_p1_day2_feedback_workflow", "0005_p2_ops_workflow_tables"]
+        assert res["applied"] == [
+            "0004_p1_day2_feedback_workflow",
+            "0005_p2_ops_workflow_tables",
+            "0006_v1_1_hardening_leases_and_constraints",
+        ]
         assert res["current_version"] == MIGRATIONS[-1].version
         # Historical checksum is preserved verbatim (never silently rewritten)
         stored_v1 = conn.execute("SELECT checksum FROM schema_migrations WHERE version=1").fetchone()[0]

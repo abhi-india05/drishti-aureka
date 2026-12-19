@@ -3,7 +3,8 @@ from fastapi import APIRouter, Depends, Query, Response
 from sqlalchemy.orm import Session
 
 from drishti.api.auth import AuthenticatedPrincipal, require_role
-from drishti.api.dependencies import get_db, resolve_settings
+from drishti.api.dependencies import get_db, get_request_settings
+from drishti.core.config import Settings
 from drishti.api.schemas import ScanRequest
 from drishti.core.models import ChangeEvent, Scan
 from drishti.services.scan_service import (
@@ -24,9 +25,9 @@ def trigger_scan(
     req: ScanRequest,
     response: Response,
     db: Session = Depends(get_db),
+    cfg: Settings = Depends(get_request_settings),
     _principal: AuthenticatedPrincipal = require_role("admin"),
 ):
-    cfg = resolve_settings()
     if req.wait:
         return start_scan_sync(
             db,

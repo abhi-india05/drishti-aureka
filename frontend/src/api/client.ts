@@ -3,10 +3,14 @@ const STORAGE_KEY = "drishti_api_token";
 
 export class ApiError extends Error {
   status: number;
-  constructor(status: number, message: string) {
+  suggestions: string[];
+  errorCode?: string;
+  constructor(status: number, message: string, suggestions: string[] = [], errorCode?: string) {
     super(message);
     this.name = "ApiError";
     this.status = status;
+    this.suggestions = suggestions;
+    this.errorCode = errorCode;
   }
 }
 
@@ -44,13 +48,24 @@ async function req<T>(path: string, opts?: RequestInit): Promise<T> {
   });
   if (!res.ok) {
     let detail = await res.text();
+    let suggestions: string[] = [];
+    let errorCode: string | undefined;
     try {
       const parsed = JSON.parse(detail);
-      if (parsed?.detail) detail = String(parsed.detail);
+      if (parsed?.detail && typeof parsed.detail === "object") {
+        detail = String(parsed.detail.message || JSON.stringify(parsed.detail));
+        if (Array.isArray(parsed.detail.suggestions)) {
+          suggestions = parsed.detail.suggestions.map(String);
+        }
+        if (parsed.detail.error_code) errorCode = String(parsed.detail.error_code);
+      } else if (parsed?.detail) {
+        detail = String(parsed.detail);
+      }
+      if (!errorCode && parsed?.error_code) errorCode = String(parsed.error_code);
     } catch {
       // keep raw text
     }
-    throw new ApiError(res.status, detail || `API error ${res.status}`);
+    throw new ApiError(res.status, detail || `API error ${res.status}`, suggestions, errorCode);
   }
   return res.json();
 }

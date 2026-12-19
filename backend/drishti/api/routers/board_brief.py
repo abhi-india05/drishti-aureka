@@ -2,7 +2,8 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
 from drishti.api.auth import AuthenticatedPrincipal, require_role
-from drishti.api.dependencies import get_db, resolve_settings, scope_org_and_domains
+from drishti.api.dependencies import get_db, get_request_settings, scope_org_and_domains
+from drishti.core.config import Settings
 from drishti.core.models import Scan
 from drishti.engines.board_brief import build_board_brief
 from drishti.engines.compliance import REGULATORY_DISCLAIMER
@@ -17,6 +18,7 @@ def get_board_brief(
     scan: int | None = Query(default=None),
     include_llm: bool = Query(default=False),
     db: Session = Depends(get_db),
+    cfg: Settings = Depends(get_request_settings),
     _principal: AuthenticatedPrincipal = require_role("viewer"),
 ):
     requested_sid = resolve_scan_param(scan_id, scan)
@@ -36,12 +38,12 @@ def get_board_brief(
         target_scan = completed_scans[0]
     assert target_scan is not None
     is_historical = target_scan.id != completed_scans[0].id
-    org_name, _ = scope_org_and_domains()
+    org_name, _ = scope_org_and_domains(settings=cfg)
     return build_board_brief(
         db,
         scan=target_scan,
         is_historical=is_historical,
         org_name=org_name,
-        settings=resolve_settings(),
+        settings=cfg,
         include_llm=include_llm,
     )

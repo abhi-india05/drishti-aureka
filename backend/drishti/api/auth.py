@@ -1,16 +1,4 @@
-"""Role-Based Access Control (RBAC) authentication for Drishti API (Phase D).
-
-Supports `Authorization: Bearer <token>` and `X-API-Key: <token>`.
-Configured via `DRISHTI_AUTH_ENABLED=true` and `DRISHTI_API_KEYS`:
-    role:principal:secret_or_sha256_hash[,role:principal:secret,...]
-Example:
-    DRISHTI_API_KEYS=viewer:readonly-bot:key1,analyst:alice:key2,lead_analyst:bob:key3,admin:ops:sha256:<64-hex>
-
-Security properties:
-* Constant-time SHA-256 digest comparison (`hmac.compare_digest`).
-* Fail-closed: if `auth_enabled=True` and no valid keys are configured, returns HTTP 503.
-* When authenticated, `principal.actor_override` enforces server-derived actor identity.
-"""
+"""Role-Based Access Control (RBAC) authentication for Drishti API (v1.1 WP1 hardened)."""
 
 from __future__ import annotations
 
@@ -37,12 +25,10 @@ class AuthenticatedPrincipal:
 
     @property
     def actor_override(self) -> str | None:
-        """Returns authoritative server-verified principal name when auth is enforced."""
         return self.principal if self.authenticated else None
 
 
 def _parse_api_keys(raw: str) -> list[tuple[str, str, str]]:
-    """Parses DRISHTI_API_KEYS into [(role, principal, sha256_hex_digest)]."""
     entries: list[tuple[str, str, str]] = []
     for chunk in (raw or "").split(","):
         item = chunk.strip()
@@ -75,23 +61,23 @@ def _extract_token(request: Request) -> str | None:
 
 
 def require_role(min_role: str = "viewer"):
-    """FastAPI dependency enforcing minimum RBAC role when DRISHTI_AUTH_ENABLED is active."""
     if min_role not in ROLE_RANK:
         raise ValueError(f"Unknown RBAC role: {min_role!r}")
     required_rank = ROLE_RANK[min_role]
 
     def _dependency(request: Request) -> AuthenticatedPrincipal:
-        cfg = resolve_settings()
-        if not cfg.auth_enabled:
+        cfg = resolve_settings(request)
+        if not cfg.effective_auth_enabled:
             return AuthenticatedPrincipal(principal="local-dev", role="admin", authenticated=False)
 
         configured = _parse_api_keys(cfg.api_keys_raw)
         if not configured:
-            # Fail closed: never allow unauthenticated access when auth is enabled without keys
-            raise HTTPException(
-                status_code=503,
-                detail="Authentication is enabled but no valid DRISHTI_API_KEYS are configured.",
+            reason = (
+                "Remote deployment requires authentication, but no valid DRISHTI_API_KEYS are configured."
+                if cfg.is_remote
+                else "Authentication is enabled but no valid DRISHTI_API_KEYS are configured."
             )
+            raise HTTPException(status_code=503, detail=reason)
 
         token = _extract_token(request)
         if not token:

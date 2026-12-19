@@ -3,7 +3,8 @@ from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
 from drishti.api.auth import AuthenticatedPrincipal, require_role
-from drishti.api.dependencies import get_db, resolve_settings
+from drishti.api.dependencies import get_db, get_request_settings
+from drishti.core.config import Settings
 from drishti.core.models import AuditLog
 from drishti.core.scope_guard import verify_audit_chain
 
@@ -13,9 +14,9 @@ router = APIRouter(tags=["audit"])
 @router.get("/audit")
 def get_audit(
     db: Session = Depends(get_db),
+    cfg: Settings = Depends(get_request_settings),
     _principal: AuthenticatedPrincipal = require_role("admin"),
 ):
-    cfg = resolve_settings()
     chain = verify_audit_chain(db)
     logs = db.query(AuditLog).order_by(AuditLog.id.desc()).limit(100).all()
     sanitized_manifest = ""

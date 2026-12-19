@@ -1,8 +1,12 @@
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
+from urllib.parse import urlsplit
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
+
+_LOCAL_HOSTNAMES = frozenset({"localhost", "127.0.0.1", "::1", "drishti-api", "testserver"})
+_LOCAL_DEPLOYMENT_MODES = frozenset({"local_dev", "local", "dev", "development", "lab", "test"})
 
 
 def _env_str(name: str, default: str) -> str:
@@ -50,11 +54,44 @@ def _load_scope_secret() -> str:
     return ""
 
 
+def _extract_host(entry: str) -> str:
+    raw = entry.strip().lower()
+    if not raw:
+        return ""
+    if "://" in raw:
+        return (urlsplit(raw).hostname or "").strip().lower().rstrip(".")
+    parsed = urlsplit(f"//{raw}")
+    return (parsed.hostname or raw).strip().lower().rstrip(".")
+
+
+def is_remote_deployment(
+    deployment_mode: str,
+    cors_origins: tuple[str, ...],
+    trusted_hosts: tuple[str, ...],
+) -> bool:
+    """Returns True when deployment_mode, CORS origins, or TrustedHosts indicate remote/shared exposure."""
+    if (deployment_mode or "local_dev").strip().lower() not in _LOCAL_DEPLOYMENT_MODES:
+        return True
+    for origin in cors_origins or ():
+        host = _extract_host(origin)
+        if host and host not in _LOCAL_HOSTNAMES:
+            return True
+    for th in trusted_hosts or ():
+        host = _extract_host(th)
+        if host and host not in _LOCAL_HOSTNAMES:
+            return True
+    return False
+
+
 def _default_auth_enabled() -> bool:
     explicit = os.getenv("DRISHTI_AUTH_ENABLED")
     if explicit is not None:
         return explicit.strip().lower() in {"1", "true", "yes", "on"}
-    # Auto-enable when API keys are configured outside pytest
+    deployment_mode = _env_str("DRISHTI_ENV", "local_dev")
+    cors_origins = _env_csv("DRISHTI_CORS_ORIGINS", ("http://localhost:5173", "http://127.0.0.1:5173"))
+    trusted_hosts = _env_csv("DRISHTI_TRUSTED_HOSTS", ("localhost", "127.0.0.1", "drishti-api", "testserver"))
+    if is_remote_deployment(deployment_mode, cors_origins, trusted_hosts):
+        return True
     if os.getenv("DRISHTI_API_KEYS", "").strip() and "PYTEST_CURRENT_TEST" not in os.environ:
         return True
     return False
@@ -80,6 +117,9 @@ class Settings:
     )
     dns_server: str = field(
         default_factory=lambda: _env_str("DRISHTI_DNS_SERVER", "172.28.0.2")
+    )
+    deployment_mode: str = field(
+        default_factory=lambda: _env_str("DRISHTI_ENV", "local_dev")
     )
     llm_provider: str = field(
         default_factory=lambda: _env_str("LLM_PROVIDER", "none")
@@ -111,16 +151,31 @@ class Settings:
     scan_timeout_sec: int = field(
         default_factory=lambda: _env_int("DRISHTI_SCAN_TIMEOUT_SEC", 600, minimum=5)
     )
+    scan_lease_ttl_sec: int = field(
+        default_factory=lambda: _env_int("DRISHTI_SCAN_LEASE_TTL_SEC", 900, minimum=10)
+    )
     scheduler_enabled: bool = field(
         default_factory=lambda: _env_bool("DRISHTI_SCHEDULER_ENABLED", False)
     )
     scheduler_poll_sec: int = field(
         default_factory=lambda: _env_int("DRISHTI_SCHEDULER_POLL_SEC", 30, minimum=1)
     )
+    scheduler_lease_ttl_sec: int = field(
+        default_factory=lambda: _env_int("DRISHTI_SCHEDULER_LEASE_TTL_SEC", 90, minimum=5)
+    )
     log_level: str = field(
         default_factory=lambda: _env_str("DRISHTI_LOG_LEVEL", "INFO")
     )
     user_agent: str = "Drishti-EASM/1.0 (+authorised-passive-assessment)"
+
+    @property
+    def is_remote(self) -> bool:
+        return is_remote_deployment(self.deployment_mode, self.cors_origins, self.trusted_hosts)
+
+    @property
+    def effective_auth_enabled(self) -> bool:
+        """Remote/non-local deployments always fail closed with authentication enforced."""
+        return bool(self.auth_enabled or self.is_remote)
 
 
 def get_settings() -> Settings:

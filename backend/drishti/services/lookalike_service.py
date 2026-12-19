@@ -15,17 +15,25 @@ REVIEW_STATUSES = {"unreviewed", "benign", "confirmed_threat", "monitoring"}
 
 
 def serialize_lookalike(row: LookalikeDomain) -> dict:
+    ev = row.evidence or {}
+    score = round(float(row.confidence or 0.0), 3)
     return {
         "id": row.id,
         "base_domain": row.base_domain,
         "candidate_fqdn": row.candidate_fqdn,
+        "normalized_unicode": ev.get("normalized_unicode") or row.candidate_fqdn,
+        "is_idn": bool(ev.get("is_idn", False)),
         "permutation_type": row.permutation_type,
         "similarity_score": round(float(row.similarity_score or 0.0), 4),
         "source": row.source,
+        "detection_mode": ev.get("detection_mode") or "offline_fixture",
         "ct_observed": bool(row.ct_observed),
         "dns_resolved_ip": row.dns_resolved_ip,
-        "evidence": row.evidence or {},
-        "confidence": round(float(row.confidence or 0.0), 3),
+        "evidence": ev,
+        "confidence": score,
+        "heuristic_score": score,
+        "score_type": ev.get("score_type") or "uncalibrated_heuristic",
+        "heuristic_breakdown": ev.get("heuristic_breakdown") or {},
         "status": row.status,
         "analyst_note": row.analyst_note or "",
         "reviewed_by": row.reviewed_by,

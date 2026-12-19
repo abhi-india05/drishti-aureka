@@ -1,4 +1,4 @@
-"""Drishti FastAPI application entrypoint and factory (Phases B-F hardened)."""
+"""Drishti FastAPI application entrypoint and factory (v1.1 reliability & security hardened)."""
 
 from contextlib import asynccontextmanager
 import logging
@@ -43,13 +43,21 @@ def _should_reconcile_on_startup() -> bool:
 
 @asynccontextmanager
 async def _lifespan(_app: FastAPI):
-    cfg = get_settings()
+    cfg: Settings = getattr(_app.state, "settings", None) or get_settings()
     configure_logging(cfg.log_level)
-    if not cfg.auth_enabled:
-        logger.warning("DRISHTI_AUTH_ENABLED is false; API is running in local development mode without RBAC.")
+    if not cfg.effective_auth_enabled:
+        logger.warning(
+            "API running in explicit local development mode without RBAC (deployment_mode=%s).",
+            cfg.deployment_mode,
+        )
+    elif cfg.is_remote and not cfg.api_keys_raw.strip():
+        logger.error(
+            "Remote deployment detected (deployment_mode=%s) with no DRISHTI_API_KEYS; API will fail closed (503).",
+            cfg.deployment_mode,
+        )
     if _should_reconcile_on_startup():
         try:
-            factory = get_session_factory()
+            factory = get_session_factory(cfg.db_url)
             with factory() as db:
                 result = reconcile_interrupted_scans(db)
             if result["reconciled"]:
@@ -58,10 +66,10 @@ async def _lifespan(_app: FastAPI):
                     result["reconciled"],
                     result["scan_ids"],
                 )
-        except Exception as exc:  # never block startup on recovery
+        except Exception as exc:
             logger.warning("Startup scan reconciliation skipped (%s): %s", type(exc).__name__, exc)
     if cfg.scheduler_enabled and _should_reconcile_on_startup():
-        start_background_scheduler()
+        start_background_scheduler(settings=cfg)
     try:
         yield
     finally:
@@ -69,16 +77,17 @@ async def _lifespan(_app: FastAPI):
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
-    cfg = settings or get_settings()
+    cfg = settings if settings is not None else get_settings()
     configure_logging(cfg.log_level)
 
     application = FastAPI(
         title="Drishti EASM & Supply Chain Intelligence API",
-        version="1.0.0",
+        version="1.1.0",
         lifespan=_lifespan,
     )
+    application.state.settings = cfg
+    application.state.explicit_settings = settings is not None
 
-    # Strict explicit CORS allow-list (never wildcard '*' — fixes SEC-02)
     allowed_origins = [o for o in cfg.cors_origins if o and o != "*"]
     if not allowed_origins:
         allowed_origins = ["http://localhost:5173", "http://127.0.0.1:5173"]
@@ -86,7 +95,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         CORSMiddleware,
         allow_origins=allowed_origins,
         allow_credentials=False,
-        allow_methods=["GET", "POST", "PATCH", "OPTIONS"],
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
         allow_headers=["Authorization", "Content-Type", "X-API-Key", "X-Request-ID"],
     )
 
