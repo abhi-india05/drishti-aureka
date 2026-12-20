@@ -75,7 +75,71 @@ def _version_in_range(version: str, start_inc: str | None, end_exc: str | None, 
     return True
 
 
-def match_component_vulnerabilities(name: str, version: str, cache_dir: Path) -> tuple[list[str], str | None, list[dict]]:
+_OSV_ECOSYSTEM_ALIASES = {
+    "npm": "npm",
+    "pypi": "pypi",
+    "maven": "maven",
+    "nuget": "nuget",
+    "cargo": "crates.io",
+    "golang": "go",
+    "rubygems": "rubygems",
+}
+
+
+def _safe_version(raw) -> Version | None:
+    try:
+        return Version(str(raw).strip())
+    except InvalidVersion:
+        return None
+
+
+def _ecosystems_match(component_ecosystem: str, osv_ecosystem: str) -> bool:
+    """Case-insensitive ecosystem comparison via purl/OSV aliases.
+
+    Unknown/generic ecosystems never match: an un-versioned/un-identified package must not
+    be attributed a vulnerability from another ecosystem by name collision alone.
+    """
+    c = (component_ecosystem or "").strip().lower()
+    o = (osv_ecosystem or "").strip().lower()
+    if not c or not o or c in {"unknown", "generic"} or o in {"unknown", "generic"}:
+        return False
+    return _OSV_ECOSYSTEM_ALIASES.get(c, c) == _OSV_ECOSYSTEM_ALIASES.get(o, o)
+
+
+def _osv_range_affects(version: str, events: list) -> tuple[bool, str | None]:
+    """Evaluates one OSV range event list.
+
+    Supports multiple introduced/fixed (or last_affected) intervals inside a single range and
+    open-ended ranges (introduced with no fixed/last_affected). Returns (affected, boundary).
+    """
+    v = _safe_version(version)
+    if v is None:
+        return False, None
+    intro: Version | None = None
+    for ev in events or []:
+        if not isinstance(ev, dict):
+            continue
+        if "introduced" in ev:
+            raw = str(ev["introduced"])
+            intro = Version("0") if raw == "0" else _safe_version(raw)
+        elif "fixed" in ev and intro is not None:
+            fixed = _safe_version(ev["fixed"])
+            if fixed is not None and intro <= v < fixed:
+                return True, str(ev["fixed"])
+            intro = None
+        elif "last_affected" in ev and intro is not None:
+            last = _safe_version(ev["last_affected"])
+            if last is not None and intro <= v <= last:
+                return True, str(ev["last_affected"])
+            intro = None
+    if intro is not None and v >= intro:
+        return True, "unfixed"
+    return False, None
+
+
+def match_component_vulnerabilities(
+    name: str, version: str, cache_dir: Path, *, ecosystem: str | None = None
+) -> tuple[list[str], str | None, list[dict]]:
     low_name = (name or "").strip().lower()
     if not low_name or not version:
         return [], None, []
@@ -102,24 +166,22 @@ def match_component_vulnerabilities(name: str, version: str, cache_dir: Path) ->
                 for aff in adv.get("affected") or []:
                     if not isinstance(aff, dict):
                         continue
-                    pkg_name = str((aff.get("package") or {}).get("name") or "").strip().lower()
+                    pkg = aff.get("package") or {}
+                    pkg_name = str(pkg.get("name") or "").strip().lower()
                     if pkg_name != low_name:
+                        continue
+                    # Prevent false-positive attribution across package ecosystems
+                    # (e.g. a PyPI package whose name collides with an npm library).
+                    if ecosystem is not None and not _ecosystems_match(ecosystem, str(pkg.get("ecosystem") or "")):
                         continue
                     for rng in aff.get("ranges") or []:
                         if not isinstance(rng, dict):
                             continue
-                        intro, fixed, last_aff = "0.0.0", None, None
-                        for ev in rng.get("events") or []:
-                            if not isinstance(ev, dict):
-                                continue
-                            if "introduced" in ev:
-                                intro = "0.0.0" if str(ev["introduced"]) == "0" else str(ev["introduced"])
-                            if "fixed" in ev:
-                                fixed = str(ev["fixed"])
-                            if "last_affected" in ev:
-                                last_aff = str(ev["last_affected"])
-                        if (fixed or last_aff) and _version_in_range(version, intro, fixed, last_aff):
-                            matched_fixed = fixed or last_aff
+                        if str(rng.get("type") or "SEMVER").upper() not in ("SEMVER", "ECOSYSTEM"):
+                            continue
+                        affected, boundary = _osv_range_affects(version, rng.get("events") or [])
+                        if affected:
+                            matched_fixed = boundary
                             break
                     if matched_fixed:
                         break
@@ -133,8 +195,17 @@ def match_component_vulnerabilities(name: str, version: str, cache_dir: Path) ->
         except Exception:
             pass
 
+    # CVE seed entries carry no ecosystem; for products known to be JavaScript npm libraries,
+    # only attribute them to npm components so a same-named package in another ecosystem is
+    # not falsely flagged.
+    _npm_only_products = {"jquery", "lodash", "bootstrap", "angular", "moment", "dompurify", "handlebars"}
+    cve_seed_ecosystem_ok = not (
+        low_name in _npm_only_products
+        and ecosystem is not None
+        and str(ecosystem).strip().lower() != "npm"
+    )
     cve_path = cache_dir / "cve_seed.json"
-    if cve_path.exists():
+    if cve_path.exists() and cve_seed_ecosystem_ok:
         try:
             cves = json.loads(cve_path.read_text(encoding="utf-8"))
             if isinstance(cves, list):
@@ -187,24 +258,9 @@ def _parse_cyclonedx(payload: dict, *, cache_dir: Path) -> dict:
     meta = payload.get("metadata") or {}
     props = {str(p.get("name")): str(p.get("value")) for p in (meta.get("properties") or []) if isinstance(p, dict)}
     root_comp = meta.get("component") or {}
-    root_ref = str(root_comp.get("bom-ref") or root_comp.get("purl") or "")
+    root_ref = str(root_comp.get("bom-ref") or root_comp.get("purl") or "").strip()
     doc_name = str(root_comp.get("name") or payload.get("serialNumber") or "cyclonedx-sbom").strip()[:160]
     spec_ver = str(payload.get("specVersion") or "1.5")
-
-    deps_raw = payload.get("dependencies") or []
-    transitive_avail = bool(deps_raw)
-    direct_refs: set[str] = set()
-    parent_by_ref: dict[str, str] = {}
-    for entry in deps_raw:
-        if not isinstance(entry, dict):
-            continue
-        parent = str(entry.get("ref") or "")
-        for child in entry.get("dependsOn") or []:
-            c_str = str(child)
-            if parent == root_ref or not root_ref:
-                direct_refs.add(c_str)
-            if c_str not in parent_by_ref and parent:
-                parent_by_ref[c_str] = parent
 
     raw_comps = payload.get("components") or []
     if not isinstance(raw_comps, list) or not raw_comps:
@@ -212,7 +268,10 @@ def _parse_cyclonedx(payload: dict, *, cache_dir: Path) -> dict:
     if len(raw_comps) > MAX_SBOM_COMPONENTS:
         raise SbomParseError(f"SBOM exceeds maximum supported component count ({MAX_SBOM_COMPONENTS}).")
 
-    components: list[dict] = []
+    # Pass 1: normalize identity and deduplicate components by purl (keep first occurrence).
+    normalized: list[dict] = []
+    ref_to_purl: dict[str, str] = {}
+    seen_purls: set[str] = set()
     for c in raw_comps:
         if not isinstance(c, dict):
             continue
@@ -220,18 +279,66 @@ def _parse_cyclonedx(payload: dict, *, cache_dir: Path) -> dict:
         if not name:
             continue
         version = str(c.get("version") or "").strip()[:64]
-        ref = str(c.get("bom-ref") or "")
+        ref = str(c.get("bom-ref") or "").strip()
         purl = str(c.get("purl") or ref or f"pkg:generic/{name}@{version}").strip()[:320]
+        if purl in seen_purls:
+            continue
+        seen_purls.add(purl)
+        if ref:
+            ref_to_purl[ref] = purl
+        ref_to_purl.setdefault(purl, purl)
+        normalized.append({"raw": c, "name": name, "version": version, "ref": ref, "purl": purl})
+
+    # Pass 2: resolve dependency graph (root -> direct -> transitive).
+    deps_raw = payload.get("dependencies") or []
+    transitive_avail = bool(deps_raw)
+    edges: list[tuple[str, list[str]]] = []
+    all_parents: set[str] = set()
+    all_children: set[str] = set()
+    for entry in deps_raw:
+        if not isinstance(entry, dict):
+            continue
+        parent = str(entry.get("ref") or "").strip()
+        children = [str(ch).strip() for ch in (entry.get("dependsOn") or []) if str(ch).strip()]
+        if parent:
+            all_parents.add(parent)
+        all_children.update(children)
+        edges.append((parent, children))
+
+    if root_ref:
+        root_refs = {root_ref}
+    else:
+        root_refs = {p for p in all_parents if p not in all_children}
+
+    direct_refs: set[str] = set()
+    direct_parent: dict[str, str] = {}
+    parent_by_ref: dict[str, str] = {}
+    for parent, children in edges:
+        for ch in children:
+            if parent in root_refs:
+                direct_refs.add(ch)
+                direct_parent.setdefault(ch, parent)
+            elif parent and ch not in parent_by_ref and ch not in root_refs:
+                parent_by_ref[ch] = ref_to_purl.get(parent, parent)
+
+    components: list[dict] = []
+    for item in normalized:
+        c = item["raw"]
+        name, version, ref, purl = item["name"], item["version"], item["ref"], item["purl"]
         eco = _extract_ecosystem_from_purl(purl)
 
         if not transitive_avail:
             depth, parent_purl = "unknown", None
+        elif ref in root_refs or purl in root_refs:
+            depth, parent_purl = "direct", None
         elif ref in direct_refs or purl in direct_refs:
-            depth, parent_purl = "direct", (root_ref or None)
+            prow = direct_parent.get(ref) or direct_parent.get(purl) or root_ref
+            depth, parent_purl = "direct", (ref_to_purl.get(prow, prow) if prow else None)
         elif ref in parent_by_ref or purl in parent_by_ref:
             depth, parent_purl = "transitive", (parent_by_ref.get(ref) or parent_by_ref.get(purl))
         else:
-            depth, parent_purl = "direct", (root_ref or None)
+            # Dependency graph exists but does not mention this component: do not invent depth.
+            depth, parent_purl = "unknown", None
 
         lic_raw = ""
         for lic in c.get("licenses") or []:
@@ -251,7 +358,7 @@ def _parse_cyclonedx(payload: dict, *, cache_dir: Path) -> dict:
                     break
 
         is_typo, typo_target = detect_package_typosquat(eco, name)
-        vuln_ids, vuln_sev, vuln_details = match_component_vulnerabilities(name, version, cache_dir)
+        vuln_ids, vuln_sev, vuln_details = match_component_vulnerabilities(name, version, cache_dir, ecosystem=eco)
         risk = compute_component_risk_score(vuln_ids=vuln_ids, vuln_severity=vuln_sev, license_policy_risk=lic_risk, is_typosquat=is_typo, dependency_depth=depth)
         supplier_name = str((c.get("supplier") or {}).get("name") or "").strip()
 
@@ -282,14 +389,10 @@ def _parse_spdx(payload: dict, *, cache_dir: Path) -> dict:
     if len(pkgs) > MAX_SBOM_COMPONENTS:
         raise SbomParseError(f"SBOM exceeds maximum supported component count ({MAX_SBOM_COMPONENTS}).")
 
-    rels = payload.get("relationships") or []
-    transitive_avail = bool(rels)
-    parent_by_spdx: dict[str, str] = {}
-    for rel in rels:
-        if isinstance(rel, dict) and str(rel.get("relationshipType") or "").upper() == "DEPENDS_ON":
-            parent_by_spdx[str(rel.get("relatedSpdxElement") or "")] = str(rel.get("spdxElementId") or "")
-
-    components: list[dict] = []
+    # Pass 1: normalize identity and dedupe by purl (keep first occurrence).
+    normalized: list[dict] = []
+    spdx_to_purl: dict[str, str] = {}
+    seen_purls: set[str] = set()
     for p in pkgs:
         if not isinstance(p, dict):
             continue
@@ -297,16 +400,74 @@ def _parse_spdx(payload: dict, *, cache_dir: Path) -> dict:
         if not name:
             continue
         version = str(p.get("versionInfo") or "").strip()[:64]
-        spdx_id = str(p.get("SPDXID") or "")
+        spdx_id = str(p.get("SPDXID") or "").strip()
         purl = ""
         for ref in p.get("externalRefs") or []:
             if isinstance(ref, dict) and ref.get("referenceType") == "purl":
                 purl = str(ref.get("referenceLocator") or "")
                 break
         purl = (purl or f"pkg:generic/{name}@{version}").strip()[:320]
+        if purl in seen_purls:
+            continue
+        seen_purls.add(purl)
+        if spdx_id:
+            spdx_to_purl[spdx_id] = purl
+        normalized.append({"raw": p, "name": name, "version": version, "spdx_id": spdx_id, "purl": purl})
+
+    # Pass 2: SPDX relationship graph (documentDescribes / DESCRIBES / DEPENDS_ON).
+    rels = payload.get("relationships") or []
+    roots: set[str] = {str(x).strip() for x in (payload.get("documentDescribes") or []) if str(x).strip()}
+    depends_pairs: list[tuple[str, str]] = []
+    for rel in rels:
+        if not isinstance(rel, dict):
+            continue
+        rtype = str(rel.get("relationshipType") or "").upper()
+        a = str(rel.get("spdxElementId") or "").strip()
+        b = str(rel.get("relatedSpdxElement") or "").strip()
+        if rtype == "DEPENDS_ON" and a and b:
+            depends_pairs.append((a, b))
+        elif rtype == "DESCRIBES" and b:
+            roots.add(b)
+        elif rtype == "DESCRIBED_BY" and a:
+            roots.add(a)
+    transitive_avail = bool(depends_pairs)
+    children_of: dict[str, list[str]] = {}
+    all_children: set[str] = set()
+    for a, b in depends_pairs:
+        children_of.setdefault(a, []).append(b)
+        all_children.add(b)
+    if transitive_avail and not roots:
+        parents = set(children_of)
+        roots = {p for p in parents if p not in all_children} or parents
+    direct_spdx: set[str] = set()
+    direct_parent: dict[str, str] = {}
+    for r in roots:
+        for ch in children_of.get(r, []):
+            direct_spdx.add(ch)
+            direct_parent.setdefault(ch, r)
+    parent_by_spdx: dict[str, str] = {}
+    for a, b in depends_pairs:
+        if b in direct_spdx or b in roots:
+            continue
+        parent_by_spdx.setdefault(b, a)
+
+    components: list[dict] = []
+    for item in normalized:
+        p = item["raw"]
+        name, version, spdx_id, purl = item["name"], item["version"], item["spdx_id"], item["purl"]
         eco = _extract_ecosystem_from_purl(purl)
-        parent = parent_by_spdx.get(spdx_id)
-        depth = "unknown" if not transitive_avail else ("transitive" if parent and parent != "SPDXRef-DOCUMENT" else "direct")
+        if not transitive_avail:
+            depth, parent_purl = "unknown", None
+        elif spdx_id in roots:
+            depth, parent_purl = "direct", None
+        elif spdx_id in direct_spdx:
+            prow = direct_parent.get(spdx_id)
+            depth, parent_purl = "direct", (spdx_to_purl.get(prow, prow) if prow else None)
+        elif spdx_id in parent_by_spdx:
+            prow = parent_by_spdx.get(spdx_id)
+            depth, parent_purl = "transitive", (spdx_to_purl.get(prow, prow) if prow else None)
+        else:
+            depth, parent_purl = "unknown", None
         lic_id, lic_risk = evaluate_license_policy(p.get("licenseConcluded") or p.get("licenseDeclared"))
         sha256_val: str | None = None
         for chk in p.get("checksums") or []:
@@ -316,11 +477,11 @@ def _parse_spdx(payload: dict, *, cache_dir: Path) -> dict:
                     sha256_val = cand
                     break
         is_typo, typo_target = detect_package_typosquat(eco, name)
-        vuln_ids, vuln_sev, vuln_details = match_component_vulnerabilities(name, version, cache_dir)
+        vuln_ids, vuln_sev, vuln_details = match_component_vulnerabilities(name, version, cache_dir, ecosystem=eco)
         risk = compute_component_risk_score(vuln_ids=vuln_ids, vuln_severity=vuln_sev, license_policy_risk=lic_risk, is_typosquat=is_typo, dependency_depth=depth)
         components.append({
             "ecosystem": eco, "name": name, "version": version, "purl": purl,
-            "dependency_depth": depth, "parent_purl": parent,
+            "dependency_depth": depth, "parent_purl": parent_purl,
             "license_id": lic_id, "license_policy_risk": lic_risk, "sha256": sha256_val,
             "is_typosquat_suspect": is_typo, "typosquat_target": typo_target,
             "vuln_ids": vuln_ids, "vuln_severity": vuln_sev, "risk_score": risk,

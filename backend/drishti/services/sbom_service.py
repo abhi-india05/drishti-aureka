@@ -81,8 +81,16 @@ def ingest_sbom_document(db: Session, payload: dict, *, settings: Settings, asse
         doc.ingested_by = actor
         doc.ingested_at = now
 
+    # Replace the document's component set: remove components no longer present in the
+    # newest revision so re-ingesting an SBOM never leaves stale dependencies behind.
+    incoming_purls = {c["purl"] for c in comps}
+    existing_rows = db.query(SbomComponent).filter_by(sbom_id=doc.id).all()
+    existing_by_purl = {row.purl: row for row in existing_rows}
+    for row in existing_rows:
+        if row.purl not in incoming_purls:
+            db.delete(row)
     for c in comps:
-        existing_c = db.query(SbomComponent).filter_by(sbom_id=doc.id, purl=c["purl"]).first()
+        existing_c = existing_by_purl.get(c["purl"])
         if existing_c is None:
             db.add(SbomComponent(sbom_id=doc.id, asset_id=doc.asset_id, third_party_id=doc.third_party_id, **c))
         else:
@@ -90,6 +98,7 @@ def ingest_sbom_document(db: Session, payload: dict, *, settings: Settings, asse
             existing_c.third_party_id = doc.third_party_id
             for k, v in c.items():
                 setattr(existing_c, k, v)
+    db.flush()
 
     append_audit_event(
         db, action="sbom_ingested", target=doc_name, technique="sbom_analysis", allowed=True,
