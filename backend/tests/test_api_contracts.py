@@ -100,6 +100,10 @@ EXPECTED_ROUTES = {
     ("POST", "/integrations/deliveries/{log_id}/retry"),
     ("PATCH", "/integrations/{connector_key}"),
     ("POST", "/integrations/{connector_key}/test"),
+    ("GET", "/auth/me"),
+    ("GET", "/scans/{scan_id}/progress"),
+    ("GET", "/scope/status"),
+    ("POST", "/scope/validate"),
 }
 
 

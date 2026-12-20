@@ -7,6 +7,7 @@ import time
 import uuid
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from drishti.api.errors import register_exception_handlers
@@ -23,6 +24,7 @@ from drishti.core.config import Settings, get_settings
 from drishti.core.db import get_db, get_session_factory
 from drishti.core.logging_config import configure_logging
 from drishti.core.recovery import reconcile_interrupted_scans
+from drishti.engines.sbom_engine import MAX_SBOM_PAYLOAD_BYTES
 from drishti.services.scheduler_service import start_background_scheduler, stop_background_scheduler
 from drishti.services.temporal import (
     _active_at_scan,
@@ -102,8 +104,26 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     trusted_hosts = list(cfg.trusted_hosts) or ["localhost", "127.0.0.1", "testserver"]
     application.add_middleware(TrustedHostMiddleware, allowed_hosts=trusted_hosts)
 
+    max_sbom_request_bytes = MAX_SBOM_PAYLOAD_BYTES + 500_000
+
     @application.middleware("http")
     async def _request_id_and_logging(request: Request, call_next):
+        if request.url.path == "/sbom/ingest" and request.method == "POST":
+            declared_raw = request.headers.get("content-length")
+            try:
+                declared_length = int(declared_raw) if declared_raw is not None else 0
+            except ValueError:
+                declared_length = 0
+            if declared_length > max_sbom_request_bytes:
+                logger.warning(
+                    "Rejected oversized SBOM ingest request (%s bytes > %s limit)",
+                    declared_length,
+                    max_sbom_request_bytes,
+                )
+                return JSONResponse(
+                    status_code=413,
+                    content={"detail": f"SBOM upload exceeds maximum request size ({max_sbom_request_bytes} bytes)."},
+                )
         req_id = request.headers.get("X-Request-ID") or uuid.uuid4().hex[:16]
         request.state.request_id = req_id
         t0 = time.perf_counter()

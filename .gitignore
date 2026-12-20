@@ -105,6 +105,7 @@ data/*.sqlite
 data/*.sqlite3
 data/*.sqlite-*
 data/runtime/
+data/demo_run/
 data/generated/
 data/output/
 data/exports/
@@ -176,6 +177,7 @@ AGENTS.md
 .agents/
 .opencode/
 .claude/
+.freepi
 .copilot/
 .github/agents/
 .github/copilot-instructions.md

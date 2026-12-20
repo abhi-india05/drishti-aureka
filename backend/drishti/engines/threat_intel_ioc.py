@@ -140,20 +140,51 @@ def canonicalize_url(value: str) -> str:
     return urlunsplit((scheme, netloc, path, parsed.query, ""))
 
 
+_DEFANG_SCHEME_RE = re.compile(r"^hxxps(?=[:\[(])", re.IGNORECASE)
+_DEFANG_SCHEME_RE_PLAIN = re.compile(r"^hxxp(?=[:\[(])", re.IGNORECASE)
+_DEFANG_TOKENS = (
+    ("[.]", "."),
+    ("(.)", "."),
+    ("{.}", "."),
+    ("[:]", ":"),
+)
+
+
+def refang_indicator(value: str) -> str:
+    """Reverses common display-safe defanging so feeds can be ingested safely.
+
+    Only well-known textual obfuscations are reversed (``hxxp://``/``hxxps://``,
+    ``[.]``/``(.)``/``{.}``, ``[:]``). Strict type-specific validation still runs
+    afterwards, so a malformed or unsafe indicator remains rejected.
+    """
+    text = _reject_control_chars(value)
+    text = _DEFANG_SCHEME_RE.sub("https", text)
+    text = _DEFANG_SCHEME_RE_PLAIN.sub("http", text)
+    for token, replacement in _DEFANG_TOKENS:
+        text = text.replace(token, replacement)
+    return text
+
+
 def normalize_indicator(indicator_type: str, value: str) -> tuple[str, str]:
-    """Validates and normalizes an indicator; returns (normalized_type, normalized_value)."""
+    """Validates and normalizes an indicator; returns (normalized_type, normalized_value).
+
+    Defanged values (e.g. ``kyc-partner[.]demobank[.]test`` or
+    ``hxxps://legacy[.]demobank[.]test/admin``) are refanged before strict
+    validation so ingested threat-intel feeds normalize correctly.
+    """
     itype = str(indicator_type or "").strip().lower()
     if itype not in SUPPORTED_IOC_TYPES:
         raise IocValidationError(f"Unsupported indicator_type {indicator_type!r}. Supported: {sorted(SUPPORTED_IOC_TYPES)}")
+    refanged = refang_indicator(value)
     if itype == "ipv4":
-        return "ipv4", normalize_ipv4(value)
+        return "ipv4", normalize_ipv4(refanged)
     if itype == "ipv6":
-        return "ipv6", normalize_ipv6(value)
+        return "ipv6", normalize_ipv6(refanged)
     if itype == "domain":
-        return "domain", normalize_domain(value)
+        return "domain", normalize_domain(refanged)
     if itype == "url":
-        return "url", canonicalize_url(value)
-    return itype, normalize_hash(itype, value)
+        return "url", canonicalize_url(refanged)
+    return itype, normalize_hash(itype, refanged)
 
 
 def normalize_cve_id(value: str) -> str:

@@ -155,21 +155,21 @@ export function ShadowFeedbackTab({
 
   return (
     <div className="space-y-4">
-      <div className="p-4 rounded-xl bg-slate-900 border border-slate-800 flex flex-col md:flex-row md:items-center justify-between gap-3">
+      <div className="p-4 rounded-xl bg-white shadow-sm border border-slate-200 flex flex-col md:flex-row md:items-center justify-between gap-3">
         <div className="space-y-1">
           <div className="flex flex-wrap items-center gap-2 text-xs">
-            <ShieldAlert className="w-4 h-4 text-cyan-400" />
-            <span className="font-semibold text-slate-100">Active Attribution Model:</span>
-            <span data-testid="active-model-version" className="font-mono px-2 py-0.5 rounded bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">
+            <ShieldAlert className="w-4 h-4 text-blue-600" />
+            <span className="font-semibold text-slate-900">Active Attribution Model:</span>
+            <span data-testid="active-model-version" className="font-mono px-2 py-0.5 rounded bg-cyan-500/15 text-blue-700 border border-cyan-500/30">
               {modelState.active ? modelState.active.version_tag : "synthetic-baseline"}
             </span>
             {modelState.active && (
-              <span className="font-mono text-slate-400">
+              <span className="font-mono text-slate-500">
                 F1={modelState.active.metrics?.f1} · ECE={modelState.active.metrics?.ece} · Approved Feedback={modelState.active.feedback_row_count}
               </span>
             )}
           </div>
-          <p data-testid="retraining-readiness" className="text-[11px] text-slate-400">
+          <p data-testid="retraining-readiness" className="text-[11px] text-slate-500">
             {loadingMeta
               ? "Loading feedback history and retraining status..."
               : readiness?.message ||
@@ -189,21 +189,21 @@ export function ShadowFeedbackTab({
       </div>
 
       {successMsg && (
-        <div role="status" className="p-3 rounded-lg bg-emerald-950/50 border border-emerald-500/40 text-xs text-emerald-200 flex items-center gap-2">
-          <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-400" />
+        <div role="status" className="p-3 rounded-lg bg-emerald-950/50 border border-emerald-200 text-xs text-emerald-900 flex items-center gap-2">
+          <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600" />
           <span>{successMsg}</span>
         </div>
       )}
 
       {errorMsg && (
-        <div role="alert" className="p-3 rounded-lg bg-red-950/50 border border-red-500/40 text-xs text-red-200 flex items-center gap-2">
-          <AlertCircle className="w-4 h-4 shrink-0 text-red-400" />
+        <div role="alert" className="p-3 rounded-lg bg-red-950/50 border border-rose-200 text-xs text-rose-900 flex items-center gap-2">
+          <AlertCircle className="w-4 h-4 shrink-0 text-rose-700" />
           <span>{errorMsg}</span>
         </div>
       )}
 
       {shadowAssets.length === 0 ? (
-        <div data-testid="empty-shadow-state" className="p-6 rounded-xl bg-slate-900 border border-slate-800 text-xs text-slate-400 text-center">
+        <div data-testid="empty-shadow-state" className="p-6 rounded-xl bg-white shadow-sm border border-slate-200 text-xs text-slate-500 text-center">
           No shadow or analyst-reviewed assets found in this scan.
         </div>
       ) : (
@@ -211,29 +211,29 @@ export function ShadowFeedbackTab({
           const draft = getDraft(a.id);
           const predictedLabel = a.is_shadow ? "owned_shadow" : a.in_inventory ? "owned_inventory" : "unattributed";
           return (
-            <div key={a.id} className="p-4 rounded-xl bg-slate-900 border border-pink-500/30 space-y-3">
+            <div key={a.id} className="p-4 rounded-xl bg-white shadow-sm border border-pink-500/30 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-mono font-bold text-pink-300">{a.fqdn}</span>
+                  <span className="font-mono font-bold text-rose-700">{a.fqdn}</span>
                   <EnvBadge env={a.env} />
-                  <span className="text-xs px-2 py-0.5 rounded bg-slate-800 text-slate-300 font-mono">
+                  <span className="text-xs px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-mono">
                     Predicted: {predictedLabel}
                   </span>
-                  <span className="text-xs text-slate-400">
+                  <span className="text-xs text-slate-500">
                     Confidence: <ConfidenceBadge value={a.attribution_score} />
                   </span>
                   <span className="text-[11px] font-mono text-slate-500">
                     Model: {a.attribution_model_version || "synthetic-baseline"}
                   </span>
                   {a.analyst_label && (
-                    <span className="text-xs px-2 py-0.5 rounded font-medium bg-emerald-500/20 text-emerald-300">
+                    <span className="text-xs px-2 py-0.5 rounded font-medium bg-emerald-500/20 text-emerald-700">
                       Analyst: {a.analyst_label}
                     </span>
                   )}
                 </div>
                 <button
                   onClick={() => onInspect({ subjectType: "asset", subjectId: a.id, title: a.fqdn, extra: { attribution_top3: a.attribution_expl, model_version: a.attribution_model_version } })}
-                  className="text-xs text-cyan-400 hover:underline"
+                  className="text-xs text-blue-600 hover:underline"
                 >
                   Inspect Evidence
                 </button>
@@ -241,7 +241,7 @@ export function ShadowFeedbackTab({
 
               <div className="flex flex-wrap gap-2">
                 {(a.attribution_expl || []).map((e: any) => (
-                  <span key={e.feature} className="text-xs font-mono px-2 py-1 rounded bg-slate-950 border border-slate-800 text-cyan-300">
+                  <span key={e.feature} className="text-xs font-mono px-2 py-1 rounded bg-slate-50 border border-slate-200 text-blue-700">
                     {e.feature} (+{e.contribution})
                   </span>
                 ))}
@@ -255,7 +255,7 @@ export function ShadowFeedbackTab({
                   value={draft.corrected_label}
                   onChange={(e) => updateDraft(a.id, { corrected_label: e.target.value })}
                   placeholder="Corrected label (e.g., owned_partner, decoy)"
-                  className="px-2.5 py-1.5 rounded bg-slate-950 border border-slate-800 text-xs text-slate-200 placeholder-slate-500"
+                  className="px-2.5 py-1.5 rounded bg-slate-50 border border-slate-200 text-xs text-slate-800 placeholder-slate-500"
                 />
                 <input
                   type="text"
@@ -264,7 +264,7 @@ export function ShadowFeedbackTab({
                   value={draft.reason}
                   onChange={(e) => updateDraft(a.id, { reason: e.target.value })}
                   placeholder="Reason (required on reject)"
-                  className="px-2.5 py-1.5 rounded bg-slate-950 border border-slate-800 text-xs text-slate-200 placeholder-slate-500"
+                  className="px-2.5 py-1.5 rounded bg-slate-50 border border-slate-200 text-xs text-slate-800 placeholder-slate-500"
                 />
                 <input
                   type="text"
@@ -273,12 +273,12 @@ export function ShadowFeedbackTab({
                   value={draft.note}
                   onChange={(e) => updateDraft(a.id, { note: e.target.value })}
                   placeholder="Analyst notes"
-                  className="px-2.5 py-1.5 rounded bg-slate-950 border border-slate-800 text-xs text-slate-200 placeholder-slate-500"
+                  className="px-2.5 py-1.5 rounded bg-slate-50 border border-slate-200 text-xs text-slate-800 placeholder-slate-500"
                 />
               </div>
 
               {validationErr[a.id] && (
-                <p role="alert" className="text-xs text-amber-300">{validationErr[a.id]}</p>
+                <p role="alert" className="text-xs text-amber-800">{validationErr[a.id]}</p>
               )}
 
               <div className="flex flex-wrap items-center gap-2">
@@ -299,9 +299,9 @@ export function ShadowFeedbackTab({
                 <button
                   disabled={isHistorical || busyAssetId === a.id}
                   onClick={() => handleFeedback(a.id, "uncertain")}
-                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-xs"
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded bg-slate-100 hover:bg-slate-200 disabled:opacity-50 text-xs"
                 >
-                  <HelpCircle className="w-3.5 h-3.5 text-amber-300" />
+                  <HelpCircle className="w-3.5 h-3.5 text-amber-800" />
                   Mark Uncertain
                 </button>
               </div>
@@ -310,9 +310,9 @@ export function ShadowFeedbackTab({
         })
       )}
 
-      <div className="p-4 rounded-xl bg-slate-900 border border-slate-800 space-y-3">
+      <div className="p-4 rounded-xl bg-white shadow-sm border border-slate-200 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h4 className="text-xs font-semibold text-slate-200">
+          <h4 className="text-xs font-semibold text-slate-800">
             Feedback History & Training Approval Gate ({feedbackData.total})
           </h4>
           <div className="flex gap-2 text-xs">
@@ -320,7 +320,7 @@ export function ShadowFeedbackTab({
               aria-label="Filter feedback by decision"
               value={filterDecision}
               onChange={(e) => setFilterDecision(e.target.value)}
-              className="bg-slate-950 border border-slate-800 rounded px-2 py-1 text-xs"
+              className="bg-slate-50 border border-slate-200 rounded px-2 py-1 text-xs"
             >
               <option value="">All Decisions</option>
               <option value="confirmed">Confirmed</option>
@@ -331,7 +331,7 @@ export function ShadowFeedbackTab({
               aria-label="Filter feedback by status"
               value={filterStatus}
               onChange={(e) => setFilterStatus(e.target.value)}
-              className="bg-slate-950 border border-slate-800 rounded px-2 py-1 text-xs"
+              className="bg-slate-50 border border-slate-200 rounded px-2 py-1 text-xs"
             >
               <option value="">All Statuses</option>
               <option value="pending_review">Pending Review</option>
@@ -343,11 +343,11 @@ export function ShadowFeedbackTab({
         </div>
 
         {feedbackData.items.length === 0 ? (
-          <p className="text-xs text-slate-400">No feedback records match the current filter.</p>
+          <p className="text-xs text-slate-500">No feedback records match the current filter.</p>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
-              <thead className="text-slate-400 border-b border-slate-800">
+              <thead className="text-slate-500 border-b border-slate-200">
                 <tr>
                   <th className="py-2">Asset</th>
                   <th>Original</th>
@@ -358,29 +358,29 @@ export function ShadowFeedbackTab({
                   <th>Review Action</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-800/60">
+              <tbody className="divide-y divide-slate-100">
                 {feedbackData.items.map((fb) => (
                   <tr key={fb.id}>
-                    <td className="py-2 font-mono text-cyan-300">{fb.entity_key}</td>
-                    <td className="font-mono text-slate-400">
+                    <td className="py-2 font-mono text-blue-700">{fb.entity_key}</td>
+                    <td className="font-mono text-slate-500">
                       {fb.original_prediction || "-"} ({Math.round((fb.original_confidence || 0) * 100)}%)
                     </td>
                     <td>
                       <span className="font-semibold">{fb.label}</span>
-                      {fb.corrected_label && <span className="ml-1 font-mono text-amber-300">→ {fb.corrected_label}</span>}
+                      {fb.corrected_label && <span className="ml-1 font-mono text-amber-800">→ {fb.corrected_label}</span>}
                     </td>
                     <td>
-                      <span className={`px-1.5 py-0.5 rounded text-[10px] font-mono ${fb.status === "approved" ? "bg-emerald-500/20 text-emerald-300" : fb.status === "pending_review" ? "bg-amber-500/20 text-amber-300" : "bg-slate-800 text-slate-400"}`}>
+                      <span className={`px-1.5 py-0.5 rounded text-[10px] font-mono ${fb.status === "approved" ? "bg-emerald-500/20 text-emerald-700" : fb.status === "pending_review" ? "bg-amber-500/20 text-amber-800" : "bg-slate-100 text-slate-500"}`}>
                         {fb.status}
                       </span>
                     </td>
-                    <td className="text-slate-400">{[fb.reason, fb.note].filter(Boolean).join(" · ") || "-"}</td>
-                    <td className="font-mono text-slate-400">#{fb.audit_log_id ?? "-"}</td>
+                    <td className="text-slate-500">{[fb.reason, fb.note].filter(Boolean).join(" · ") || "-"}</td>
+                    <td className="font-mono text-slate-500">#{fb.audit_log_id ?? "-"}</td>
                     <td>
                       {fb.status === "pending_review" && !isHistorical ? (
                         <div className="flex gap-1.5">
-                          <button disabled={busyReviewId === fb.id} onClick={() => handleReview(fb.id, "approved")} className="px-2 py-0.5 rounded bg-emerald-600/80 hover:bg-emerald-500 text-[11px]">Approve</button>
-                          <button disabled={busyReviewId === fb.id} onClick={() => handleReview(fb.id, "rejected_review")} className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-[11px]">Exclude</button>
+                          <button disabled={busyReviewId === fb.id} onClick={() => handleReview(fb.id, "approved")} className="px-2 py-0.5 rounded bg-emerald-600 text-white hover:bg-emerald-500 text-[11px]">Approve</button>
+                          <button disabled={busyReviewId === fb.id} onClick={() => handleReview(fb.id, "rejected_review")} className="px-2 py-0.5 rounded bg-slate-100 hover:bg-slate-200 text-[11px]">Exclude</button>
                         </div>
                       ) : (
                         <span className="text-slate-500">{fb.reviewed_by || "-"}</span>
@@ -395,11 +395,11 @@ export function ShadowFeedbackTab({
       </div>
 
       {modelState.versions.length > 0 && (
-        <div className="p-4 rounded-xl bg-slate-900 border border-slate-800 space-y-2">
-          <h4 className="text-xs font-semibold text-slate-200">Attribution Model Version History</h4>
+        <div className="p-4 rounded-xl bg-white shadow-sm border border-slate-200 space-y-2">
+          <h4 className="text-xs font-semibold text-slate-800">Attribution Model Version History</h4>
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
-              <thead className="text-slate-400 border-b border-slate-800">
+              <thead className="text-slate-500 border-b border-slate-200">
                 <tr>
                   <th className="py-2">Version</th>
                   <th>Dataset</th>
@@ -409,23 +409,23 @@ export function ShadowFeedbackTab({
                   <th>Audit</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-800/60">
+              <tbody className="divide-y divide-slate-100">
                 {modelState.versions.map((mv) => (
                   <tr key={mv.id}>
-                    <td className="py-2 font-mono text-cyan-300">
+                    <td className="py-2 font-mono text-blue-700">
                       {mv.version_tag}{" "}
-                      {mv.is_active && <span className="ml-1 px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 text-[10px]">ACTIVE</span>}
+                      {mv.is_active && <span className="ml-1 px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-700 text-[10px]">ACTIVE</span>}
                     </td>
-                    <td className="font-mono text-slate-400">{mv.dataset_version || "-"}</td>
+                    <td className="font-mono text-slate-500">{mv.dataset_version || "-"}</td>
                     <td>
-                      <span className={`px-1.5 py-0.5 rounded text-[10px] font-mono ${mv.promotion_status === "promoted" ? "bg-emerald-500/20 text-emerald-300" : "bg-red-500/20 text-red-300"}`}>
+                      <span className={`px-1.5 py-0.5 rounded text-[10px] font-mono ${mv.promotion_status === "promoted" ? "bg-emerald-500/20 text-emerald-700" : "bg-red-500/20 text-rose-800"}`}>
                         {mv.promotion_status}
                       </span>
-                      {mv.rejection_reason && <span className="ml-2 text-red-300">{mv.rejection_reason}</span>}
+                      {mv.rejection_reason && <span className="ml-2 text-rose-800">{mv.rejection_reason}</span>}
                     </td>
                     <td className="font-mono">{mv.metrics?.f1 ?? "-"} / {mv.metrics?.ece ?? "-"}</td>
                     <td className="font-mono">{mv.feedback_row_count}</td>
-                    <td className="font-mono text-slate-400">#{mv.audit_log_id ?? "-"}</td>
+                    <td className="font-mono text-slate-500">#{mv.audit_log_id ?? "-"}</td>
                   </tr>
                 ))}
               </tbody>

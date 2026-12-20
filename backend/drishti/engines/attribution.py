@@ -6,7 +6,6 @@ from sklearn.base import clone
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics.pairwise import cosine_similarity
-from sklearn.model_selection import StratifiedGroupKFold
 
 FEATURE_NAMES = [
     "cert_org_match",
@@ -145,6 +144,87 @@ def _compute_dataset_version(base_pos: list[list[float]], dedup_feedback: list[d
         separators=(",", ":"),
     )
     return f"ds-{hashlib.sha256(canonical.encode('utf-8')).hexdigest()[:16]}"
+
+
+def _find_best_group_fold(y_counts_per_fold, y_cnt, group_y_counts, n_splits):
+    """Greedily picks the fold whose addition best preserves class proportions.
+
+    Deterministic tie-breaking (fewer samples in the fold wins) matches the
+    corrected scikit-learn >= 1.8 stratified group k-fold heuristic.
+    """
+    best_fold = None
+    min_eval = np.inf
+    min_samples_in_fold = np.inf
+    for i in range(n_splits):
+        y_counts_per_fold[i] += group_y_counts
+        std_per_class = np.std(y_counts_per_fold / y_cnt.reshape(1, -1), axis=0)
+        y_counts_per_fold[i] -= group_y_counts
+        fold_eval = float(np.mean(std_per_class))
+        samples_in_fold = float(np.sum(y_counts_per_fold[i]))
+        if fold_eval < min_eval or (
+            np.isclose(fold_eval, min_eval) and samples_in_fold < min_samples_in_fold
+        ):
+            min_eval = fold_eval
+            min_samples_in_fold = samples_in_fold
+            best_fold = i
+    return best_fold
+
+
+def deterministic_stratified_group_folds(y, groups, n_splits: int, seed: int):
+    """Version-independent stratified group k-fold split owned by Drishti.
+
+    Whole groups are kept inside a single fold (no group leakage across train/test)
+    and folds are greedily balanced by class proportion. Group ordering is permuted
+    with a legacy MT19937 ``RandomState(seed)`` stream (whose stream is stable
+    across NumPy releases) and groups are processed in descending class-distribution
+    variance.
+
+    This is implemented locally instead of delegating to scikit-learn's internal
+    ``StratifiedGroupKFold`` because its shuffle implementation changed in
+    scikit-learn 1.8.0 (groups_inv was previously not remapped after shuffling
+    class-count rows), which silently changed fold membership and benchmark
+    metrics between dependency versions. Owning the splitter keeps the benchmark
+    protocol deterministic for every supported scikit-learn version.
+    """
+    y_arr = np.asarray(y)
+    groups_arr = np.asarray(groups)
+    _, y_inv, y_cnt = np.unique(y_arr, return_inverse=True, return_counts=True)
+    _, groups_inv, groups_cnt = np.unique(groups_arr, return_inverse=True, return_counts=True)
+    n_groups = len(groups_cnt)
+    n_classes = len(y_cnt)
+    if n_splits < 2:
+        raise ValueError("n_splits must be at least 2.")
+    if n_splits > n_groups:
+        raise ValueError(f"n_splits={n_splits} cannot exceed number of groups={n_groups}.")
+
+    y_counts_per_group = np.zeros((n_groups, n_classes))
+    for class_idx, group_idx in zip(y_inv, groups_inv):
+        y_counts_per_group[group_idx, class_idx] += 1
+
+    rng = np.random.RandomState(seed)
+    perm = np.arange(n_groups)
+    rng.shuffle(perm)
+    y_counts_per_group = y_counts_per_group[perm]
+    inv_perm = np.empty_like(perm)
+    inv_perm[perm] = np.arange(perm.size)
+    groups_inv = inv_perm[groups_inv]
+
+    sorted_groups_idx = np.argsort(-np.std(y_counts_per_group, axis=1), kind="stable")
+    y_counts_per_fold = np.zeros((n_splits, n_classes))
+    groups_per_fold = [set() for _ in range(n_splits)]
+    for group_idx in sorted_groups_idx:
+        group_y_counts = y_counts_per_group[group_idx]
+        best_fold = _find_best_group_fold(y_counts_per_fold, y_cnt, group_y_counts, n_splits)
+        y_counts_per_fold[best_fold] += group_y_counts
+        groups_per_fold[best_fold].add(int(group_idx))
+
+    splits = []
+    for i in range(n_splits):
+        test_mask = np.isin(groups_inv, np.fromiter(groups_per_fold[i], dtype=int))
+        test_idx = np.flatnonzero(test_mask)
+        train_idx = np.flatnonzero(~test_mask)
+        splits.append((train_idx, test_idx))
+    return splits
 
 
 class AttributionModel:
@@ -297,12 +377,10 @@ class AttributionModel:
 
         if pos_group_count >= 2 and neg_group_count >= 2:
             n_splits = min(5, total_groups)
-            cv = StratifiedGroupKFold(n_splits=n_splits, shuffle=True, random_state=self.seed)
-            splits = list(cv.split(X, y, groups=group_arr))
+            splits = deterministic_stratified_group_folds(y, group_arr, n_splits, self.seed)
             if any(len(np.unique(y[tr])) < 2 for tr, _ in splits):
                 n_splits = min(pos_group_count, neg_group_count)
-                cv = StratifiedGroupKFold(n_splits=n_splits, shuffle=True, random_state=self.seed)
-                splits = list(cv.split(X, y, groups=group_arr))
+                splits = deterministic_stratified_group_folds(y, group_arr, n_splits, self.seed)
 
             for fold_index, (train_idx, test_idx) in enumerate(splits, start=1):
                 fold_clf = clone(self.clf)
@@ -374,6 +452,7 @@ class AttributionModel:
             "ece": round(float(ece), 4),
             "threshold": self.threshold,
             "cv_strategy": "StratifiedGroupKFold",
+            "cv_implementation": "drishti_deterministic_stratified_group_kfold_v1",
             "cv_groups": total_groups,
             "class_weight": "balanced",
             "dataset_version": dataset_version,

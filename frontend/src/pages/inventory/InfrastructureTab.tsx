@@ -12,12 +12,12 @@ export function InfrastructureTab({
 }) {
   const rows = infrastructure.length > 0 ? infrastructure : assets;
   return (
-    <div className="rounded-xl bg-slate-900 border border-slate-800 overflow-x-auto">
+    <div className="rounded-xl bg-white shadow-sm border border-slate-200 overflow-x-auto">
       {rows.length === 0 ? (
-        <div className="p-6 text-center text-xs text-slate-400">No infrastructure records available for this scan.</div>
+        <div className="p-6 text-center text-xs text-slate-500">No infrastructure records available for this scan.</div>
       ) : (
         <table className="w-full text-left text-xs">
-          <thead className="text-slate-400 border-b border-slate-800">
+          <thead className="text-slate-500 border-b border-slate-200">
             <tr>
               <th className="p-3">Asset</th>
               <th>IP</th>
@@ -28,7 +28,7 @@ export function InfrastructureTab({
               <th>TLS</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-slate-800/60">
+          <tbody className="divide-y divide-slate-100">
             {rows.map((row: any) => {
               const aid = row.asset_id ?? row.id;
               const asn = row.asn ?? row.infra_info?.asn ?? "unknown";
@@ -41,15 +41,15 @@ export function InfrastructureTab({
                 <tr
                   key={aid}
                   onClick={() => onInspect({ subjectType: "asset", subjectId: aid, title: `Infrastructure: ${row.fqdn}`, extra: { ip: row.ip, asn, cloud, cdn_waf: cdn, tls } })}
-                  className="hover:bg-slate-800/50 cursor-pointer"
+                  className="hover:bg-slate-50 cursor-pointer"
                 >
-                  <td className="p-3 font-mono text-cyan-300">{row.fqdn}</td>
-                  <td className="font-mono text-slate-300">{row.ip || "CNAME"}</td>
-                  <td className="font-mono text-slate-400">{asn}{asOrg ? ` (${asOrg})` : ""}</td>
-                  <td className="text-slate-300">{cloud !== "none" ? cloud : cdn}</td>
-                  <td className="text-slate-400">{dnsProv}</td>
-                  <td className="font-mono text-slate-400">{(row.ports || []).map((p: any) => `${p.port}/${p.service}`).join(", ") || "-"}</td>
-                  <td className="font-mono text-slate-400">
+                  <td className="p-3 font-mono text-blue-700">{row.fqdn}</td>
+                  <td className="font-mono text-slate-700">{row.ip || "CNAME"}</td>
+                  <td className="font-mono text-slate-500">{asn}{asOrg ? ` (${asOrg})` : ""}</td>
+                  <td className="text-slate-700">{cloud !== "none" ? cloud : cdn}</td>
+                  <td className="text-slate-500">{dnsProv}</td>
+                  <td className="font-mono text-slate-500">{(row.ports || []).map((p: any) => `${p.port}/${p.service}`).join(", ") || "-"}</td>
+                  <td className="font-mono text-slate-500">
                     {tls.present ? `${tls.tls_version || "TLS"} (${tls.days_remaining ?? "?"}d)` : "-"}
                   </td>
                 </tr>

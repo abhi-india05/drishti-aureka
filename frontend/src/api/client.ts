@@ -22,6 +22,10 @@ export function getStoredApiToken(): string {
   }
 }
 
+export function clearStoredApiToken(): void {
+  setStoredApiToken("");
+}
+
 export function setStoredApiToken(token: string): void {
   try {
     if (typeof window !== "undefined" && window.localStorage) {
@@ -94,11 +98,27 @@ export const api = {
   getScan: (scanId: number) => req<any>(`/scans/${scanId}`),
   cancelScan: (scanId: number) =>
     req<any>(`/scans/${scanId}/cancel`, { method: "POST" }),
-  triggerScan: (mode: string = "lab", fixtureExtraForgotten = false, wait = true) =>
+  triggerScan: (
+    mode: string = "lab",
+    fixtureExtraForgotten = false,
+    wait = true,
+    meta?: { organization?: string; root_domain?: string }
+  ) =>
     req<any>("/scans", {
       method: "POST",
-      body: JSON.stringify({ mode, fixture_extra_forgotten: fixtureExtraForgotten, wait })
+      body: JSON.stringify({
+        mode,
+        fixture_extra_forgotten: fixtureExtraForgotten,
+        wait,
+        ...(meta?.organization ? { organization: meta.organization } : {}),
+        ...(meta?.root_domain ? { root_domain: meta.root_domain } : {}),
+      })
     }),
+  getScanProgress: (scanId: number) => req<any>(`/scans/${scanId}/progress`),
+  getAuthMe: () => req<any>("/auth/me"),
+  getScopeStatus: () => req<any>("/scope/status"),
+  validateScope: (payload: { manifest_yaml?: string; root_domain?: string; mode?: string }) =>
+    req<any>("/scope/validate", { method: "POST", body: JSON.stringify(payload) }),
   getOverview: (scanId?: number) =>
     req<any>(scanId !== undefined ? `/overview?scan_id=${scanId}` : "/overview"),
   getAssets: (scanId?: number) =>

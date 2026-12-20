@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 import sys
 from pathlib import Path
 
@@ -72,6 +73,13 @@ def main() -> int:
         "board_brief_sbom": brief["supply_chain_sbom_summary"],
         "audit_chain": audit,
     }, indent=2))
+    # Release pooled SQLite file handles before removing the disposable demo
+    # directory (required on Windows); never touch data/drishti.db or any other
+    # user/persistent data.
+    bind = getattr(SessionLocal, "kw", {}).get("bind")
+    if bind is not None:
+        bind.dispose()
+    shutil.rmtree(demo_dir, ignore_errors=True)
     return 0 if audit["valid"] else 1
 
 

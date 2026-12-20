@@ -9,6 +9,7 @@ from pathlib import Path
 from packaging.version import InvalidVersion, Version
 
 MAX_SBOM_COMPONENTS = 500
+MAX_SBOM_PAYLOAD_BYTES = 2_000_000
 
 POPULAR_PACKAGES: dict[str, tuple[str, ...]] = {
     "npm": ("jquery", "lodash", "react", "react-dom", "express", "axios", "moment", "bootstrap", "angular", "dompurify", "handlebars", "webpack", "typescript", "next"),
@@ -247,6 +248,14 @@ def compute_component_risk_score(*, vuln_ids: list[str], vuln_severity: str | No
 def parse_sbom_payload(payload: dict, *, cache_dir: Path) -> dict:
     if not isinstance(payload, dict):
         raise SbomParseError("SBOM payload must be a JSON object.")
+    try:
+        serialized_size = len(json.dumps(payload, separators=(",", ":"), default=str).encode("utf-8"))
+    except (TypeError, ValueError) as exc:
+        raise SbomParseError("SBOM payload could not be serialized for size validation.") from exc
+    if serialized_size > MAX_SBOM_PAYLOAD_BYTES:
+        raise SbomParseError(
+            f"SBOM payload exceeds maximum supported size ({MAX_SBOM_PAYLOAD_BYTES} bytes)."
+        )
     if payload.get("bomFormat") == "CycloneDX":
         return _parse_cyclonedx(payload, cache_dir=cache_dir)
     if payload.get("spdxVersion") or "packages" in payload:

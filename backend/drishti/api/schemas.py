@@ -14,6 +14,8 @@ class ScanRequest(BaseModel):
     mode: Literal["lab", "passive_live", "fixture"] = "lab"
     fixture_extra_forgotten: bool = False
     wait: bool = True
+    organization: str | None = Field(default=None, max_length=160)
+    root_domain: str | None = Field(default=None, max_length=255)
 
 
 class FeedbackRequest(BaseModel):
@@ -128,3 +130,9 @@ class IntegrationTestDispatchRequest(BaseModel):
     severity: Literal["Critical", "High", "Medium", "Low"] = "High"
     summary: str = Field(default="Synthetic integration test event from Drishti Ops console", max_length=320)
     dedup_key: str | None = Field(default=None, max_length=255)
+
+
+class ScopeValidateRequest(BaseModel):
+    manifest_yaml: str | None = Field(default=None, max_length=32000)
+    root_domain: str | None = Field(default=None, max_length=255)
+    mode: Literal["lab", "passive_live", "fixture"] = "passive_live"

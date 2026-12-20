@@ -21,6 +21,7 @@ from drishti.core.models import EntityObservation, Scan
 from drishti.stages.orchestrator import (
     ScanCancelledError,
     ScanTimeoutError,
+    _stage_plan_for_mode,
     run_full_scan as _orchestrator_run_full_scan,
 )
 
@@ -82,7 +83,52 @@ def get_scan_payload(db: Session, scan_id: int) -> dict:
     return _serialize_scan_row(scan, has_obs)
 
 
-def start_scan_sync(db: Session, *, mode: str, fixture_extra_forgotten: bool, settings: Settings) -> dict:
+def get_scan_progress_payload(db: Session, scan_id: int) -> dict:
+    """Returns real persisted per-stage scan progress (or honest legacy limitation for older scans)."""
+    if scan_id <= 0:
+        raise HTTPException(status_code=422, detail='Scan ID must be a positive integer.')
+    scan = db.get(Scan, scan_id)
+    if scan is None:
+        raise HTTPException(status_code=404, detail=f'Scan #{scan_id} not found.')
+    stats = scan.stats or {}
+    prog = stats.get('progress')
+    effective_status = 'cancelling' if (scan.status == 'running' and scan.cancel_requested) else scan.status
+    if isinstance(prog, dict) and isinstance(prog.get('stages'), list):
+        return {
+            **prog,
+            'scan_id': scan.id,
+            'mode': scan.mode,
+            'scan_status': effective_status,
+            'cancel_requested': bool(scan.cancel_requested),
+            'started_at': scan.started_at.isoformat() if scan.started_at else None,
+            'finished_at': scan.finished_at.isoformat() if scan.finished_at else None,
+            'heartbeat_at': scan.heartbeat_at.isoformat() if scan.heartbeat_at else None,
+            'input_context': stats.get('input_context') or prog.get('input_context') or {},
+        }
+    # Honest fallback for legacy scans recorded before stage-level progress was enabled
+    planned = _stage_plan_for_mode(scan.mode)
+    return {
+        'scan_id': scan.id,
+        'mode': scan.mode,
+        'stage_visibility': 'legacy_summary_only',
+        'scan_status': effective_status,
+        'cancel_requested': bool(scan.cancel_requested),
+        'current_stage': None,
+        'total_stages': len(planned),
+        'completed_stages': len(planned) if scan.status == 'completed' else 0,
+        'progress_percentage': 100 if scan.status == 'completed' else None,
+        'stages': [],
+        'started_at': scan.started_at.isoformat() if scan.started_at else None,
+        'finished_at': scan.finished_at.isoformat() if scan.finished_at else None,
+        'heartbeat_at': scan.heartbeat_at.isoformat() if scan.heartbeat_at else None,
+        'last_progress_update': (scan.finished_at or scan.heartbeat_at or scan.started_at).isoformat() if (scan.finished_at or scan.heartbeat_at or scan.started_at) else None,
+        'error_details': stats.get('error'),
+        'input_context': stats.get('input_context') or {},
+        'limitation_note': 'Stage-level execution timeline was not recorded for this earlier scan; summary metrics are preserved.',
+    }
+
+
+def start_scan_sync(db: Session, *, mode: str, fixture_extra_forgotten: bool, settings: Settings, input_context: dict | None = None) -> dict:
     runner, is_patched = _resolve_run_full_scan()
     if is_patched:
         scan = runner(db, mode=mode, fixture_extra_forgotten=fixture_extra_forgotten)
@@ -104,6 +150,7 @@ def start_scan_sync(db: Session, *, mode: str, fixture_extra_forgotten: bool, se
             worker_owner=owner_id,
             cancel_event=cancel_ev,
             timeout_sec=settings.scan_timeout_sec,
+            input_context=input_context,
         )
         return {"scan_id": scan.id, "mode": scan.mode, "status": scan.status, "stats": scan.stats}
     finally:
@@ -112,7 +159,7 @@ def start_scan_sync(db: Session, *, mode: str, fixture_extra_forgotten: bool, se
         release_scan_lease(db, scan_id=scan_id, owner_id=owner_id)
 
 
-def start_scan_async(db: Session, *, mode: str, fixture_extra_forgotten: bool, settings: Settings) -> dict:
+def start_scan_async(db: Session, *, mode: str, fixture_extra_forgotten: bool, settings: Settings, input_context: dict | None = None) -> dict:
     owner_id = make_worker_id("async")
     lease = acquire_scan_lease(db, mode=mode, owner_id=owner_id, ttl_sec=settings.scan_lease_ttl_sec)
     scan_id = int(lease["scan_id"])
@@ -139,6 +186,7 @@ def start_scan_async(db: Session, *, mode: str, fixture_extra_forgotten: bool, s
                         worker_owner=owner_id,
                         cancel_event=cancel_ev,
                         timeout_sec=settings.scan_timeout_sec,
+                        input_context=input_context,
                     )
         except (ScanCancelledError, ScanTimeoutError):
             pass

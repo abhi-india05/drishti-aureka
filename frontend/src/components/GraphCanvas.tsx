@@ -93,5 +93,5 @@ export function GraphCanvas({
     return () => cy.destroy();
   }, [elements, hiddenTypes, onSelectNode]);
 
-  return <div ref={containerRef} className="w-full h-[560px] rounded-xl bg-slate-900 border border-slate-800" />;
+  return <div ref={containerRef} className="w-full h-[560px] rounded-xl bg-[#090D16] tactical-grid border border-slate-800/80" />;
 }

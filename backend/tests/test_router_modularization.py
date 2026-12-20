@@ -1,4 +1,4 @@
-"""Structural & FastAPI Router Modularization Tests (24 routers / 71 unique routes)."""
+"""Structural & FastAPI Router Modularization Tests (24 routers / 75 unique routes)."""
 
 import ast
 import importlib
@@ -60,7 +60,7 @@ def test_all_24_routers_import_cleanly_without_circular_imports():
         assert hasattr(mod, "router"), f"{mod_name} missing router"
 
 
-def test_create_app_factory_registers_71_unique_routes():
+def test_create_app_factory_registers_75_unique_routes():
     fresh_app = create_app()
     seen: list[tuple[str, str]] = []
     for route in fresh_app.routes:
@@ -71,8 +71,8 @@ def test_create_app_factory_registers_71_unique_routes():
         for m in methods:
             if m in ("GET", "POST", "PUT", "PATCH", "DELETE"):
                 seen.append((m, path))
-    assert len(seen) == 71, f"Expected 71 routes, got {len(seen)}: {sorted(seen)}"
-    assert len(set(seen)) == 71, "Duplicate (method, path) route detected!"
+    assert len(seen) == 75, f"Expected 75 routes, got {len(seen)}: {sorted(seen)}"
+    assert len(set(seen)) == 75, "Duplicate (method, path) route detected!"
 
 
 def test_main_compatibility_reexports_preserved():

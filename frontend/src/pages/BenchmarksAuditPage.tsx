@@ -1,118 +1,134 @@
 import React from "react";
-import { CheckCircle2, XCircle, MinusCircle, Lock } from "lucide-react";
+import { Award, ShieldCheck, FileKey, CheckCircle2, XCircle } from "lucide-react";
+import { AccessDeniedPanel, PageHeader, StatusPill } from "../components/ui/Primitives";
 
-export function BenchmarksAuditPage({ bench, audit }: { bench: any; audit: any }) {
-  const bins = Array.isArray(bench?.reliability_bins) ? bench.reliability_bins : [];
+export function BenchmarksAuditPage({
+  bench,
+  audit,
+  mode = "both",
+  canViewAudit = true,
+  role,
+  onReturnOverview
+}: {
+  bench: any;
+  audit: any;
+  mode?: "both" | "bench" | "audit";
+  canViewAudit?: boolean;
+  role?: string;
+  onReturnOverview?: () => void;
+}) {
+  if (mode === "audit" && !canViewAudit) {
+    return (
+      <AccessDeniedPanel
+        role={role}
+        requiredCapability="Cryptographic Audit Trail & Scope Manifest"
+        onReturn={onReturnOverview || (() => {})}
+      />
+    );
+  }
 
   return (
-    <div className="space-y-6">
-      {/* Drishti Bench Metrics */}
-      <div className="p-5 rounded-xl bg-slate-900 border border-slate-800 space-y-4">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-2">
-          <h3 className="font-semibold text-sm text-cyan-300">Drishti Bench — Ground-Truth Evaluation Scorecard</h3>
-          <span className="text-xs text-amber-300 bg-amber-500/10 border border-amber-500/30 px-2.5 py-1 rounded">
-            Honesty Note: ML trained & benchmarked on synthetic lab data (demobank.test)
-          </span>
-        </div>
-        {bench?.metrics ? (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="text-slate-400 border-b border-slate-800">
-                <tr>
-                  <th className="py-2">ID</th>
-                  <th>Metric</th>
-                  <th>Measured</th>
-                  <th>Target</th>
-                  <th>Status</th>
-                </tr>
+    <div className="space-y-6 text-xs">
+      <PageHeader
+        eyebrow={mode === "audit" ? "Operations · Tamper-Evident Governance" : "Evaluation & Verification"}
+        title={mode === "audit" ? "Cryptographic Audit Trail & Scope Manifest" : "Drishti Bench (M1–M13) & Audit Verification"}
+        description={
+          mode === "audit"
+            ? "Every scope check, collector probe, analyst disposition, SBOM ingest, and schedule mutation is chained via SHA-256."
+            : "Reproducible accuracy benchmarks evaluated against lab/ground_truth.yaml alongside tamper-evident audit verification."
+        }
+      />
+
+      {mode !== "audit" && (
+        <section className="rounded-2xl bg-white border border-slate-200 shadow-sm p-5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+              <Award className="w-4 h-4 text-blue-700" /> Drishti Bench Metrics (M1–M13)
+            </h3>
+            {bench?.scan_id && <span className="font-mono text-slate-500">Evaluated on Scan #{bench.scan_id} ({bench.mode})</span>}
+          </div>
+          {!bench || bench.error ? (
+            <p className="text-slate-500">{bench?.error || "Run a lab or fixture scan to compute M1–M13 benchmarks."}</p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left">
+                <thead className="bg-slate-50 text-slate-500 uppercase text-[10px] border-b border-slate-200">
+                  <tr><th className="p-2.5">ID</th><th>Metric</th><th>Measured</th><th>Target</th><th>Status</th></tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 font-mono">
+                  {(bench.metrics || []).map((m: any) => (
+                    <tr key={m.id} className="hover:bg-slate-50">
+                      <td className="p-2.5 font-bold text-blue-800">{m.id}</td>
+                      <td className="font-sans text-slate-800">{m.name}</td>
+                      <td className="font-bold text-slate-900">{m.value}</td>
+                      <td className="text-slate-500">{m.target}</td>
+                      <td>
+                        {m.passed ? (
+                          <span className="inline-flex items-center gap-1 text-emerald-700 font-semibold"><CheckCircle2 className="w-3.5 h-3.5" /> PASS</span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 text-rose-700 font-semibold"><XCircle className="w-3.5 h-3.5" /> FAIL</span>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      )}
+
+      {mode !== "bench" && canViewAudit && (
+        <div className="space-y-4">
+          <div className="grid md:grid-cols-2 gap-4">
+            <section className="rounded-2xl bg-white border border-slate-200 shadow-sm p-5 space-y-2.5">
+              <div className="flex items-center justify-between">
+                <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                  <ShieldCheck className="w-4 h-4 text-emerald-600" /> SHA-256 Hash Chain Integrity
+                </h3>
+                <StatusPill status={audit?.audit_chain?.valid ? "ok" : "error"} label={audit?.audit_chain?.valid ? "CHAIN VALID" : "BROKEN"} />
+              </div>
+              <div className="font-mono text-[11px] text-slate-700 space-y-1">
+                <div>Total Audit Entries: <b>{audit?.audit_chain?.entries ?? 0}</b></div>
+                <div>Broken At Row ID: <b>{audit?.audit_chain?.broken_at_id ?? "None"}</b></div>
+              </div>
+            </section>
+
+            <section className="rounded-2xl bg-white border border-slate-200 shadow-sm p-5 space-y-2">
+              <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                <FileKey className="w-4 h-4 text-blue-700" /> Active Signed Scope Manifest (Redacted)
+              </h3>
+              <pre className="p-3 rounded-xl bg-slate-50 border border-slate-200 font-mono text-[11px] text-slate-700 overflow-x-auto max-h-40">
+                {audit?.scope_manifest || "No scope manifest configured."}
+              </pre>
+            </section>
+          </div>
+
+          <section className="rounded-2xl bg-white border border-slate-200 shadow-sm overflow-x-auto">
+            <div className="px-5 py-3 bg-slate-50 border-b border-slate-200 font-bold text-slate-700">
+              Chronological Audit Trail (Latest {(audit?.logs || []).length})
+            </div>
+            <table className="w-full text-left font-mono text-[11px]">
+              <thead className="text-slate-500 border-b border-slate-200 bg-slate-50/50">
+                <tr><th className="p-3">ID</th><th>Timestamp</th><th>Action</th><th>Target</th><th>Allowed</th><th>Reason</th><th>Hash</th></tr>
               </thead>
-              <tbody className="divide-y divide-slate-800/60">
-                {bench.metrics.map((m: any) => (
-                  <tr key={m.id}>
-                    <td className="py-2 font-mono font-bold text-cyan-300">{m.id}</td>
-                    <td>{m.name}</td>
-                    <td className="font-mono font-bold">
-                      {m.value}{m.unit ? ` ${m.unit}` : ""}
-                    </td>
-                    <td className="font-mono text-slate-400">{m.target}</td>
-                    <td>
-                      {m.applicable === false ? (
-                        <span className="inline-flex items-center gap-1 text-slate-400">
-                          <MinusCircle className="w-3.5 h-3.5" /> N/A
-                        </span>
-                      ) : m.passed ? (
-                        <span className="inline-flex items-center gap-1 text-emerald-400">
-                          <CheckCircle2 className="w-3.5 h-3.5" /> PASS
-                        </span>
-                      ) : (
-                        <span className="inline-flex items-center gap-1 text-red-400">
-                          <XCircle className="w-3.5 h-3.5" /> REVIEW
-                        </span>
-                      )}
-                    </td>
+              <tbody className="divide-y divide-slate-100">
+                {(audit?.logs || []).map((l: any) => (
+                  <tr key={l.id} className="hover:bg-slate-50">
+                    <td className="p-3 text-slate-500">#{l.id}</td>
+                    <td className="text-slate-500 whitespace-nowrap">{String(l.ts || "").slice(0, 19).replace("T", " ")}</td>
+                    <td className="font-semibold text-blue-800">{l.action}</td>
+                    <td className="text-slate-900">{l.target}</td>
+                    <td>{l.allowed ? <span className="text-emerald-700 font-semibold">ALLOW</span> : <span className="text-rose-700 font-semibold">DENY</span>}</td>
+                    <td className="font-sans text-slate-600 max-w-xs truncate" title={l.reason}>{l.reason}</td>
+                    <td className="text-slate-400">{l.hash}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
-          </div>
-        ) : (
-          <p className="text-xs text-slate-400">Run a scan to generate Drishti Bench metrics.</p>
-        )}
-
-        {/* Reliability Calibration Bins */}
-        {bins.length > 0 && (
-          <div className="pt-3 border-t border-slate-800 space-y-2">
-            <h4 className="text-xs font-semibold text-slate-200">Attribution Probability Calibration (Reliability Bins)</h4>
-            <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-2 text-xs font-mono">
-              {bins.map((b: any) => (
-                <div key={b.bin} className="p-2 rounded bg-slate-950 border border-slate-800 space-y-1">
-                  <div className="flex justify-between text-slate-300">
-                    <span>Bin {b.bin}</span>
-                    <span className="text-slate-500">n={b.count}</span>
-                  </div>
-                  <div className="text-[11px] text-cyan-300">Conf: {(b.confidence * 100).toFixed(1)}% · Acc: {(b.accuracy * 100).toFixed(1)}%</div>
-                  <div className="h-1.5 bg-slate-800 rounded overflow-hidden">
-                    <div className="h-full bg-cyan-500" style={{ width: `${Math.round(b.accuracy * 100)}%` }} />
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
-      </div>
-
-      {/* Scope Manifest & Tamper-Evident Audit Chain */}
-      <div className="grid md:grid-cols-2 gap-6">
-        <div className="p-5 rounded-xl bg-slate-900 border border-slate-800 space-y-3">
-          <h3 className="font-semibold text-sm flex items-center gap-2">
-            <Lock className="w-4 h-4 text-emerald-400" /> HMAC-SHA256 Signed Scope Manifest
-          </h3>
-          <pre className="text-xs bg-slate-950 p-3 rounded border border-slate-800 text-slate-300 overflow-x-auto">
-            {audit?.scope_manifest || "Loading..."}
-          </pre>
+          </section>
         </div>
-
-        <div className="p-5 rounded-xl bg-slate-900 border border-slate-800 space-y-3">
-          <div className="flex items-center justify-between">
-            <h3 className="font-semibold text-sm">Tamper-Evident Hash-Chained Audit Log</h3>
-            {audit?.audit_chain?.valid && (
-              <span className="text-xs px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-mono">
-                CHAIN VERIFIED ({audit.audit_chain.entries} rows)
-              </span>
-            )}
-          </div>
-          <div className="max-h-64 overflow-y-auto space-y-1.5 text-xs font-mono">
-            {(audit?.logs || []).slice(0, 30).map((l: any) => (
-              <div key={l.id} className="p-2 rounded bg-slate-950 border border-slate-800 flex justify-between gap-2">
-                <span className={l.allowed ? "text-emerald-300" : "text-red-400"}>
-                  [{l.allowed ? "ALLOW" : "DENY"}] {l.action} → {l.target} ({l.technique})
-                </span>
-                <span className="text-slate-500">{l.hash}</span>
-              </div>
-            ))}
-          </div>
-        </div>
-      </div>
+      )}
     </div>
   );
 }

@@ -368,7 +368,12 @@ def test_retraining_promotes_candidate_that_genuinely_meets_prd_criteria(tmp_pat
         client = TestClient(app)
 
         # Two approved analyst decisions, enough for min_feedback_samples=1.
-        for asset_id, label in zip(asset_ids[:2], ("confirmed", "rejected")):
+        # Both are consistent confirmations: the controlled assets share an identical
+        # strong feature vector, so mixing a 'rejected' label on that same vector is a
+        # genuine contradiction that correctly triggers the F1 non-regression gate under
+        # the corrected deterministic grouped split (candidate F1 0.9504 vs baseline
+        # 0.9756). The rejection scenario is covered separately by the 11-asset lab test.
+        for asset_id, label in zip(asset_ids[:2], ("confirmed", "confirmed")):
             r = client.post(
                 "/feedback",
                 json={"asset_id": asset_id, "label": label, "status": "approved", "reviewer": "analyst-1"},

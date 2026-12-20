@@ -32,7 +32,7 @@ export function InventoryPage({
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap gap-2 border-b border-slate-800 pb-3" role="tablist">
+      <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-3" role="tablist">
         {[
           ["assets", `All Assets (${assets.length})`],
           ["shadow", `Shadow & Attribution (${shadowCount})`],
@@ -45,7 +45,7 @@ export function InventoryPage({
             role="tab"
             aria-selected={tab === k}
             onClick={() => setTab(k as any)}
-            className={`px-3 py-1.5 rounded-lg text-xs font-medium ${tab === k ? "bg-cyan-500/20 text-cyan-300 border border-cyan-500/40" : "bg-slate-900 text-slate-400 hover:text-slate-200"}`}
+            className={`px-3 py-1.5 rounded-lg text-xs font-medium ${tab === k ? "bg-blue-50 text-blue-700 border border-blue-300" : "bg-white shadow-sm text-slate-500 hover:text-slate-800"}`}
           >
             {label}
           </button>

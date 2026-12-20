@@ -1,161 +1,319 @@
 import React from "react";
-import { AlertTriangle, ShieldAlert, GitCompare, Wrench, Scale } from "lucide-react";
+import { AlertTriangle, ShieldAlert, GitCompare, Wrench, Scale, PlusCircle, ArrowRight, CheckCircle2 } from "lucide-react";
 import { SeverityBadge, ConfidenceBadge } from "../components/Badges";
 import { EvidenceTarget } from "../components/EvidenceDrawer";
+import { PageHeader, ProvenanceTag, InlineRiskMeter } from "../components/ui/Primitives";
+
+const DEFAULT_DISCLAIMER =
+  "Indicative mapping to high-level regulatory security themes — not legal advice, not an official audit opinion, and not a compliance certification.";
 
 export function OverviewPage({
   data,
-  onInspect
+  onInspect,
+  onStartScan,
+  onNavigate
 }: {
   data: any;
   onInspect: (t: EvidenceTarget) => void;
+  onStartScan?: () => void;
+  onNavigate?: (page: string) => void;
 }) {
+  // First-time guided onboarding instead of a wall of zero-value cards
   if (!data || data.empty) {
     return (
-      <div className="p-8 rounded-xl bg-slate-900 border border-slate-800 text-center">
-        <p className="text-slate-300">No scans completed yet. Click <b>Run Lab Scan</b> above to discover the attack surface.</p>
+      <div data-testid="onboarding-empty-state" className="space-y-6">
+        <div className="rounded-2xl bg-[#0B101D] text-white p-8 tactical-grid border border-slate-800 shadow-lg space-y-4">
+          <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-blue-500/20 text-blue-300 border border-blue-400/30 text-[11px] font-semibold">
+            First-Time Setup · External Attack Surface &amp; Supply Chain Intelligence
+          </span>
+          <h2 className="text-2xl font-bold tracking-tight">Welcome to Drishti</h2>
+          <p className="text-xs text-slate-300 max-w-2xl leading-relaxed">
+            No completed scans are persisted yet. Follow the 5 guided stages below to verify your authorised scope,
+            discover external assets, evaluate backport-aware CVEs, and map supply-chain risk.
+          </p>
+          {onStartScan && (
+            <button
+              onClick={onStartScan}
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold shadow-sm"
+            >
+              <PlusCircle className="w-4 h-4" /> Create Your First Scan
+            </button>
+          )}
+        </div>
+
+        <ol className="grid md:grid-cols-5 gap-3 text-xs">
+          {[
+            ["01", "Understand Drishti", "Separate external domain discovery from SBOM package analysis."],
+            ["02", "Verify Signed Scope", "Validate your HMAC-SHA256 scope.yaml before touching any target."],
+            ["03", "Discover Assets", "Run Passive Live, Demo Lab, or Offline Fixture discovery."],
+            ["04", "Review Findings", "Inspect evidence-backed CVEs, APIs, shadow IT, and vendor risks."],
+            ["05", "Prioritise & Track", "Correlate threat intel, assign remediation, and export Board Brief."]
+          ].map(([num, title, desc]) => (
+            <li key={num} className="p-4 rounded-xl bg-white border border-slate-200 shadow-sm space-y-1.5">
+              <span className="font-mono text-[11px] font-bold text-blue-700">{num}</span>
+              <h3 className="font-bold text-slate-900">{title}</h3>
+              <p className="text-[11px] text-slate-600 leading-relaxed">{desc}</p>
+            </li>
+          ))}
+        </ol>
       </div>
     );
   }
 
-  const k = data.kpis;
+  const k = data.kpis || {};
   const f = data.cve_funnel || {};
   const fpCut = f.raw_candidates
     ? Math.round(((f.raw_candidates - f.final_actionable) / f.raw_candidates) * 100)
     : 0;
+  const regThemes = data.regulatory_summary?.themes || [];
+  const disclaimer = data.regulatory_disclaimer || DEFAULT_DISCLAIMER;
+
+  const riskNorm = Math.min(100, Math.round((Number(k.total_risk || 0) / 500) * 100));
+  const circumference = 2 * Math.PI * 52;
+  const dashOffset = circumference * (1 - riskNorm / 100);
 
   return (
     <div className="space-y-6">
+      <PageHeader
+        eyebrow="Command Overview"
+        title="External Attack Surface & Risk Posture"
+        description="Deterministic, evidence-first summary of exposed assets, backport-verified vulnerabilities, third-party dependencies, and prioritised remediation actions."
+        meta={
+          <>
+            <span className="font-mono font-semibold text-slate-700">Scan #{data.scan_id}</span>
+            <span>· Mode: {data.mode}</span>
+            {data.finished_at && <span>· Updated {String(data.finished_at).slice(0, 19).replace("T", " ")} UTC</span>}
+            {data.mode !== "passive_live" ? <ProvenanceTag kind="synthetic" /> : <ProvenanceTag kind="direct" />}
+          </>
+        }
+        actions={
+          onStartScan ? (
+            <button
+              onClick={onStartScan}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#090D16] hover:bg-slate-800 text-white text-xs font-semibold shadow-sm"
+            >
+              <PlusCircle className="w-3.5 h-3.5 text-blue-400" /> Create New Scan
+            </button>
+          ) : undefined
+        }
+      />
+
       {data.historical_data_available === false && (
-        <div role="alert" className="p-3 rounded-lg bg-amber-950/40 border border-amber-500/40 text-xs text-amber-200">
+        <div role="alert" className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900">
           Historical snapshot observations are unavailable for Scan #{data.scan_id}. Current active data is intentionally not substituted.
         </div>
       )}
 
-      {/* KPI Grid */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-        <div className="p-4 rounded-xl bg-slate-900 border border-slate-800">
-          <p className="text-xs text-slate-400">External Risk Score</p>
-          <div className="flex items-baseline gap-2 mt-1">
-            <span className="text-2xl font-bold text-red-400">{k.total_risk}</span>
-            {k.risk_delta !== 0 && (
-              <span className={`text-xs font-mono ${k.risk_delta > 0 ? "text-red-400" : "text-emerald-400"}`}>
-                {k.risk_delta > 0 ? `+${k.risk_delta}` : k.risk_delta} vs prev
-              </span>
-            )}
+      {/* Tactical Obsidian Command Hero */}
+      <div className="rounded-2xl bg-[#0B101D] text-white p-6 border border-slate-800 shadow-lg tactical-grid">
+        <div className="grid lg:grid-cols-12 gap-6 items-center">
+          {/* Calibrated Risk Posture Dial */}
+          <div className="lg:col-span-4 flex items-center gap-5">
+            <div className="relative w-32 h-32 shrink-0">
+              <svg viewBox="0 0 120 120" className="w-full h-full -rotate-90" aria-hidden="true">
+                <circle cx="60" cy="60" r="52" fill="none" stroke="rgba(148,163,184,0.16)" strokeWidth="9" />
+                <circle
+                  cx="60"
+                  cy="60"
+                  r="52"
+                  fill="none"
+                  stroke={riskNorm >= 70 ? "#E11D48" : riskNorm >= 45 ? "#F59E0B" : "#10B981"}
+                  strokeWidth="9"
+                  strokeLinecap="round"
+                  strokeDasharray={circumference}
+                  strokeDashoffset={dashOffset}
+                />
+              </svg>
+              <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
+                <span className="text-[10px] uppercase tracking-wider text-slate-400">Risk Index</span>
+                <span className="text-2xl font-bold font-mono text-white tabular-nums">{k.total_risk}</span>
+              </div>
+            </div>
+            <div className="space-y-1.5">
+              <p className="text-xs font-semibold uppercase tracking-wider text-rose-400">Aggregate External Risk</p>
+              <p className="text-xs text-slate-300 leading-relaxed">
+                {k.actionable_findings ?? 0} actionable finding(s) across {k.assets ?? 0} discovered external asset(s).
+              </p>
+              {k.risk_delta !== 0 && k.risk_delta !== undefined && (
+                <span className={`inline-block font-mono text-[11px] px-2 py-0.5 rounded ${k.risk_delta > 0 ? "bg-rose-500/20 text-rose-300" : "bg-emerald-500/20 text-emerald-300"}`}>
+                  {k.risk_delta > 0 ? `+${k.risk_delta}` : k.risk_delta} vs prev scan
+                </span>
+              )}
+            </div>
           </div>
-        </div>
-        <div className="p-4 rounded-xl bg-slate-900 border border-slate-800">
-          <p className="text-xs text-slate-400">Assets / Shadow Assets</p>
-          <p className="text-2xl font-bold mt-1">
-            {k.assets} <span className="text-sm font-medium text-pink-400">/ {k.shadow_assets} shadow</span>
-          </p>
-        </div>
-        <div className="p-4 rounded-xl bg-slate-900 border border-slate-800">
-          <p className="text-xs text-slate-400">APIs / Undocumented</p>
-          <p className="text-2xl font-bold mt-1">
-            {k.apis} <span className="text-sm font-medium text-amber-400">/ {k.undocumented_apis} undoc</span>
-          </p>
-        </div>
-        <div className="p-4 rounded-xl bg-slate-900 border border-slate-800">
-          <p className="text-xs text-slate-400">Exposed Non-Prod / Vendors</p>
-          <p className="text-2xl font-bold mt-1">
-            {k.nonprod_exposed} <span className="text-sm font-medium text-purple-400">/ {k.third_parties} vendors</span>
-          </p>
+
+          {/* 4 Clickable Telemetry Modules */}
+          <div className="lg:col-span-8 grid grid-cols-2 sm:grid-cols-4 gap-3">
+            {[
+              { lbl: "Discovered Assets", val: k.assets ?? 0, sub: `${k.shadow_assets ?? 0} shadow IT`, dest: "inventory", accent: "border-t-blue-500" },
+              { lbl: "Exposed Non-Prod & APIs", val: k.apis ?? 0, sub: `${k.undocumented_apis ?? 0} undocumented · ${k.nonprod_exposed ?? 0} non-prod`, dest: "inventory", accent: "border-t-amber-500" },
+              { lbl: "Actionable Findings", val: k.actionable_findings ?? 0, sub: fpCut > 0 ? `${fpCut}% noise filtered` : "Backport verified", dest: "vulns", accent: "border-t-rose-500" },
+              { lbl: "Third-Party Vendors", val: k.third_parties ?? 0, sub: "Supply-chain perimeter", dest: "sbom", accent: "border-t-indigo-500" }
+            ].map((card) => (
+              <button
+                key={card.lbl}
+                type="button"
+                onClick={() => onNavigate?.(card.dest)}
+                className={`p-4 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/10 border-t-2 ${card.accent} text-left transition space-y-1`}
+              >
+                <p className="text-[11px] text-slate-400 font-medium">{card.lbl}</p>
+                <p className="text-2xl font-bold font-mono text-white tabular-nums">{card.val}</p>
+                <p className="text-[10px] text-slate-300 truncate">{card.sub}</p>
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 
-      {/* CVE Applicability Funnel + Change Feed */}
-      <div className="grid md:grid-cols-2 gap-6">
-        <div className="p-5 rounded-xl bg-slate-900 border border-slate-800 space-y-3">
+      {/* Priority Attention + Fix-First */}
+      <div className="grid lg:grid-cols-12 gap-5">
+        {/* Top Priority Findings */}
+        <section className="lg:col-span-7 rounded-2xl bg-white border border-slate-200 shadow-sm p-5 space-y-3">
           <div className="flex items-center justify-between">
-            <h3 className="font-semibold flex items-center gap-2 text-sm">
-              <ShieldAlert className="w-4 h-4 text-cyan-400" /> Backport-Aware CVE Funnel
+            <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+              <ShieldAlert className="w-4 h-4 text-rose-600" /> Priority Attention
             </h3>
-            <span className="text-xs font-mono text-emerald-400">{fpCut}% false-positive noise removed</span>
+            {onNavigate && (
+              <button onClick={() => onNavigate("vulns")} className="text-xs font-semibold text-blue-700 hover:underline inline-flex items-center gap-1">
+                All Findings <ArrowRight className="w-3 h-3" />
+              </button>
+            )}
           </div>
-          <div className="space-y-2 text-xs">
-            {[
-              ["Raw CPE Candidates", f.raw_candidates || 0, "bg-slate-600"],
-              ["After Version-Range Filter", f.after_version_filter || 0, "bg-amber-600"],
-              ["After Ubuntu/Distro Backport Check", f.after_backport_check || 0, "bg-orange-500"],
-              ["Final Actionable (Applicable / Likely)", f.final_actionable || 0, "bg-red-500"]
-            ].map(([label, val, cls]) => {
-              const pct = Math.max(8, Math.round(((val as number) / Math.max(1, f.raw_candidates || 1)) * 100));
-              return (
-                <div key={label as string}>
-                  <div className="flex justify-between mb-1">
-                    <span className="text-slate-300">{label}</span>
-                    <span className="font-mono font-bold">{val}</span>
-                  </div>
-                  <div className="h-2 bg-slate-800 rounded overflow-hidden">
-                    <div className={`h-full ${cls}`} style={{ width: `${pct}%` }} />
+          {(data.top_risks || []).length === 0 ? (
+            <p className="text-xs text-slate-500">No high-priority findings recorded in this scan.</p>
+          ) : (
+            <div className="space-y-2.5">
+              {(data.top_risks || []).map((r: any, idx: number) => (
+                <div
+                  key={r.id}
+                  onClick={() => onInspect({ subjectType: "finding", subjectId: r.id, title: r.title, extra: { compliance_tags: r.compliance_tags } })}
+                  className={`p-3.5 rounded-xl bg-slate-50/80 hover:bg-blue-50/40 border border-slate-200 border-l-4 ${
+                    r.severity === "Critical" ? "border-l-rose-600" : r.severity === "High" ? "border-l-orange-500" : "border-l-amber-500"
+                  } cursor-pointer transition space-y-1.5`}
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="flex items-start gap-2 min-w-0">
+                      <span className="font-mono text-[11px] font-bold text-slate-400">#{String(idx + 1).padStart(2, "0")}</span>
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold text-slate-900">{r.title}</p>
+                        <p className="text-[11px] font-mono text-slate-500">{r.asset} · {r.kind}</p>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <ConfidenceBadge value={r.confidence} />
+                      <SeverityBadge severity={r.severity} score={r.risk_score} />
+                    </div>
                   </div>
                 </div>
-              );
-            })}
-          </div>
-        </div>
+              ))}
+            </div>
+          )}
+        </section>
 
-        <div className="p-5 rounded-xl bg-slate-900 border border-slate-800 space-y-3">
-          <h3 className="font-semibold flex items-center gap-2 text-sm">
-            <GitCompare className="w-4 h-4 text-cyan-400" /> What Changed Since Last Scan
-          </h3>
-          {(!data.recent_changes || data.recent_changes.length === 0) ? (
-            <p className="text-xs text-slate-400">
-              Baseline scan captured. Trigger a rescan (or click <b>Simulate Forgotten UAT</b>) to view live diff events and risk deltas.
-            </p>
+        {/* Fix-First Remediation Groups */}
+        <section className="lg:col-span-5 rounded-2xl bg-white border border-slate-200 shadow-sm p-5 space-y-3">
+          <div className="flex items-center justify-between">
+            <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+              <Wrench className="w-4 h-4 text-emerald-600" /> Fix-First Actions
+            </h3>
+            <span className="text-[11px] font-mono text-slate-500">Ranked by risk removed</span>
+          </div>
+          {(data.fix_first || []).length === 0 ? (
+            <p className="text-xs text-slate-500">No grouped remediation actions available.</p>
           ) : (
-            <div className="space-y-2 max-h-56 overflow-y-auto">
-              {data.recent_changes.map((c: any) => {
-                const isTechChange = c.entity_type === "technology" && c.event_type === "CHANGED";
+            <div className="space-y-2.5">
+              {(data.fix_first || []).map((g: any, i: number) => (
+                <div key={i} className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+                  <div className="flex items-start justify-between gap-2">
+                    <p className="text-xs font-semibold text-slate-900 leading-snug">{g.action}</p>
+                    <span className="font-mono text-xs font-bold text-emerald-700 shrink-0">-{g.risk_removed}</span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500 font-mono">
+                    <span>{g.finding_count} finding(s) · {g.risk_share_pct}% of total risk</span>
+                    <InlineRiskMeter score={g.risk_share_pct} />
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      </div>
+
+      {/* Regulatory Lens & Recent Changes */}
+      <div className="grid lg:grid-cols-12 gap-5">
+        <section data-testid="regulatory-lens-card" className="lg:col-span-6 rounded-2xl bg-white border border-slate-200 shadow-sm p-5 space-y-3">
+          <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+            <Scale className="w-4 h-4 text-indigo-600" /> Banking Regulatory Lens (RBI · CERT-In · PCI DSS)
+          </h3>
+          {regThemes.length === 0 ? (
+            <p className="text-xs text-slate-500">No regulatory theme mappings for this scan.</p>
+          ) : (
+            <div className="space-y-2">
+              {regThemes.map((t: any, idx: number) => (
+                <div key={idx} className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2 text-xs">
+                  <div>
+                    <span className="font-bold text-indigo-800">{t.framework}</span>
+                    <span className="text-slate-400 mx-1.5">·</span>
+                    <span className="font-semibold text-slate-900">{t.theme}</span>
+                    {t.document && <p className="text-[11px] text-slate-500">{t.document}</p>}
+                  </div>
+                  <span className="font-mono text-[11px] px-2 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-200 shrink-0">
+                    {t.finding_count} finding(s)
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+          <p data-testid="regulatory-disclaimer" className="text-[11px] text-amber-900 bg-amber-50 border border-amber-200 rounded-lg p-2.5 leading-relaxed">
+            {disclaimer}
+          </p>
+        </section>
+
+        <section className="lg:col-span-6 rounded-2xl bg-white border border-slate-200 shadow-sm p-5 space-y-3">
+          <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+            <GitCompare className="w-4 h-4 text-blue-600" /> Recent Attack Surface Changes ({(data.recent_changes || []).length})
+          </h3>
+          {(data.recent_changes || []).length === 0 ? (
+            <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600 flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+              <span>No changes detected since the previous completed scan.</span>
+            </div>
+          ) : (
+            <div className="space-y-2 max-h-72 overflow-y-auto">
+              {(data.recent_changes || []).map((c: any) => {
                 const d = c.diff || {};
-                const delta = Number(c.risk_delta || 0);
-                const dirColors: Record<string, string> = {
-                  upgrade: "bg-emerald-500/20 text-emerald-300",
-                  distro_patch_upgrade: "bg-emerald-500/20 text-emerald-300",
-                  downgrade: "bg-red-500/20 text-red-300",
-                  distro_patch_downgrade: "bg-red-500/20 text-red-300",
-                  changed: "bg-amber-500/20 text-amber-300"
+                const isTechChange = c.entity_type === "technology" && c.event_type === "CHANGED";
+                const cvesAdded: string[] = Array.isArray(d.cves_added) ? d.cves_added : [];
+                const cvesRemoved: string[] = Array.isArray(d.cves_removed) ? d.cves_removed : [];
+                const clickHandler = () => {
+                  if (isTechChange && d.tech_id) {
+                    onInspect({ subjectType: "tech", subjectId: d.tech_id, title: `${c.entity_key} (${d.old_version} → ${d.new_version})`, extra: d });
+                  }
                 };
                 return (
                   <div
                     key={c.id}
-                    onClick={() => {
-                      if (isTechChange && d.tech_id) {
-                        onInspect({
-                          subjectType: "tech",
-                          subjectId: Number(d.tech_id),
-                          title: `Version Change: ${c.entity_key}`,
-                          extra: d
-                        });
-                      }
-                    }}
-                    className={`p-2.5 rounded bg-slate-950 border border-slate-800 space-y-1 text-xs ${isTechChange && d.tech_id ? "cursor-pointer hover:border-cyan-500/50" : ""}`}
+                    onClick={clickHandler}
+                    className={`p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs space-y-1 ${isTechChange ? "cursor-pointer hover:bg-blue-50/50 hover:border-blue-300" : ""}`}
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="px-1.5 py-0.5 rounded bg-cyan-500/20 text-cyan-300 font-mono">{c.event_type}</span>
-                        {isTechChange && d.direction && (
-                          <span className={`px-1.5 py-0.5 rounded font-mono text-[10px] uppercase ${dirColors[d.direction] || "bg-slate-800 text-slate-300"}`}>
-                            {String(d.direction).replace(/_/g, " ")}
-                          </span>
-                        )}
-                        <span className="text-slate-200 font-medium">{c.entity_key}</span>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-mono font-semibold text-slate-900">{c.entity_key}</span>
+                      <div className="flex items-center gap-1.5">
+                        <span className="px-1.5 py-0.5 rounded bg-slate-200 text-slate-800 font-mono text-[10px] font-semibold">{c.event_type}</span>
+                        {c.significance && <SeverityBadge severity={c.significance} />}
                       </div>
-                      <span className={`font-mono shrink-0 ${delta > 0 ? "text-red-400" : delta < 0 ? "text-emerald-400" : "text-slate-400"}`}>
-                        {delta > 0 ? `+${delta}` : delta} risk
-                      </span>
                     </div>
                     {isTechChange && (
-                      <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-400 font-mono">
-                        <span>{d.old_version} → {d.new_version}</span>
-                        {Array.isArray(d.cves_added) && d.cves_added.length > 0 && (
-                          <span className="text-red-300">+{d.cves_added.length} CVE ({d.cves_added.join(", ")})</span>
-                        )}
-                        {Array.isArray(d.cves_removed) && d.cves_removed.length > 0 && (
-                          <span className="text-emerald-300">-{d.cves_removed.length} CVE ({d.cves_removed.join(", ")})</span>
-                        )}
+                      <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-slate-700">
+                        <span className="font-bold text-blue-700">{d.old_version} → {d.new_version}</span>
+                        {d.direction && <span className="px-1.5 py-0.2 rounded bg-blue-50 text-blue-800 border border-blue-200">{d.direction}</span>}
+                        {cvesAdded.length > 0 && <span className="text-rose-700 font-semibold">+{cvesAdded.length} CVE ({cvesAdded.join(", ")})</span>}
+                        {cvesRemoved.length > 0 && <span className="text-emerald-700 font-semibold">-{cvesRemoved.length} CVE ({cvesRemoved.join(", ")})</span>}
+                      </div>
+                    )}
+                    {!isTechChange && c.risk_delta !== 0 && (
+                      <div className="font-mono text-[11px] text-slate-600">
+                        Risk delta: <b className={c.risk_delta > 0 ? "text-rose-700" : "text-emerald-700"}>{c.risk_delta > 0 ? `+${c.risk_delta}` : c.risk_delta}</b>
                       </div>
                     )}
                   </div>
@@ -163,103 +321,7 @@ export function OverviewPage({
               })}
             </div>
           )}
-        </div>
-      </div>
-
-
-      {/* Regulatory Lens Summary (I-8) */}
-      {data.regulatory_summary && (
-        <div data-testid="regulatory-lens-card" className="p-5 rounded-xl bg-slate-900 border border-slate-800 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="font-semibold flex items-center gap-2 text-sm">
-              <Scale className="w-4 h-4 text-cyan-400" /> Regulatory Lens — Banking Security Themes
-            </h3>
-            <span className="text-[11px] font-mono text-slate-400">
-              Mapping config v{data.regulatory_summary.config_version || "1.1.0"} · {data.regulatory_summary.unmapped_actionable_findings ?? 0} unmapped finding(s)
-            </span>
-          </div>
-
-          {(data.regulatory_summary.themes || []).length === 0 ? (
-            <p className="text-xs text-slate-400">No actionable findings mapped to regulatory themes in this scan.</p>
-          ) : (
-            <div className="grid md:grid-cols-2 gap-3">
-              {data.regulatory_summary.themes.map((t: any, idx: number) => (
-                <div key={`${t.framework}-${t.theme}-${idx}`} className="p-3 rounded-lg bg-slate-950 border border-slate-800 space-y-1 text-xs">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-semibold text-cyan-300">{t.document || t.framework}</span>
-                    <span className="font-mono text-amber-300 shrink-0">
-                      {t.finding_count} finding(s) · {t.critical_high_count} Crit/High
-                    </span>
-                  </div>
-                  <p className="text-slate-200 font-medium">{t.theme}</p>
-                  {t.reason && <p className="text-[11px] text-slate-400">{t.reason}</p>}
-                </div>
-              ))}
-            </div>
-          )}
-
-          <p data-testid="regulatory-disclaimer" className="text-[11px] text-amber-200/90 bg-amber-950/30 border border-amber-500/30 rounded p-2.5">
-            {data.regulatory_summary.disclaimer || data.regulatory_disclaimer}
-          </p>
-        </div>
-      )}
-
-      {/* Fix-First Remediation Ranking */}
-      <div className="p-5 rounded-xl bg-slate-900 border border-slate-800 space-y-3">
-        <h3 className="font-semibold flex items-center gap-2 text-sm">
-          <Wrench className="w-4 h-4 text-emerald-400" /> Fix-First Remediation Groups (Maximum Risk Reduction)
-        </h3>
-        <div className="divide-y divide-slate-800">
-          {(data.fix_first || []).map((g: any, idx: number) => (
-            <div key={idx} className="py-3 flex flex-col md:flex-row md:items-center justify-between gap-2 text-sm">
-              <div>
-                <p className="font-medium text-slate-100">{idx + 1}. {g.action}</p>
-                <div className="flex flex-wrap gap-1.5 mt-1">
-                  {g.compliance.map((tag: string) => (
-                    <span key={tag} className="text-[11px] px-2 py-0.5 rounded bg-slate-800 text-slate-300">{tag}</span>
-                  ))}
-                </div>
-              </div>
-              <div className="text-right shrink-0">
-                <p className="text-emerald-400 font-mono font-bold">-{g.risk_removed} risk ({g.risk_share_pct}%)</p>
-                <p className="text-xs text-slate-400">Closes {g.finding_count} finding(s)</p>
-              </div>
-            </div>
-          ))}
-        </div>
-      </div>
-
-      {/* Top Prioritised Risks */}
-      <div className="p-5 rounded-xl bg-slate-900 border border-slate-800 space-y-3">
-        <h3 className="font-semibold flex items-center gap-2 text-sm">
-          <AlertTriangle className="w-4 h-4 text-red-400" /> Highest External Risks (Click any row for Evidence)
-        </h3>
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead className="text-slate-400 border-b border-slate-800">
-              <tr>
-                <th className="py-2">Finding</th>
-                <th>Asset</th>
-                <th>Severity / Risk</th>
-                <th>Confidence</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-800/60">
-              {(data.top_risks || []).map((r: any) => (
-                <tr
-                  key={r.id}
-                  onClick={() => onInspect({ subjectType: "finding", subjectId: r.id, title: r.title })}
-                  className="hover:bg-slate-800/50 cursor-pointer"
-                >
-                  <td className="py-2.5 pr-4 font-medium text-slate-100">{r.title}</td>
-                  <td className="font-mono text-cyan-300">{r.asset}</td>
-                  <td><SeverityBadge severity={r.severity} score={r.risk_score} /></td>
-                  <td><ConfidenceBadge value={r.confidence} /></td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        </section>
       </div>
     </div>
   );

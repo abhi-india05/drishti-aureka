@@ -9,6 +9,7 @@ from drishti.api.schemas import ScanRequest
 from drishti.core.models import ChangeEvent, Scan
 from drishti.services.scan_service import (
     get_scan_payload,
+    get_scan_progress_payload,
     list_scans_payload,
     request_scan_cancellation,
     start_scan_async,
@@ -28,12 +29,21 @@ def trigger_scan(
     cfg: Settings = Depends(get_request_settings),
     _principal: AuthenticatedPrincipal = require_role("admin"),
 ):
+    input_ctx = {
+        k: v
+        for k, v in {
+            'organization': req.organization.strip() if req.organization else None,
+            'root_domain': req.root_domain.strip().lower().rstrip('.') if req.root_domain else None,
+        }.items()
+        if v
+    } or None
     if req.wait:
         return start_scan_sync(
             db,
             mode=req.mode,
             fixture_extra_forgotten=req.fixture_extra_forgotten,
             settings=cfg,
+            input_context=input_ctx,
         )
     response.status_code = 202
     return start_scan_async(
@@ -41,6 +51,7 @@ def trigger_scan(
         mode=req.mode,
         fixture_extra_forgotten=req.fixture_extra_forgotten,
         settings=cfg,
+        input_context=input_ctx,
     )
 
 
@@ -71,6 +82,15 @@ def get_scan(
     _principal: AuthenticatedPrincipal = require_role("viewer"),
 ):
     return get_scan_payload(db, scan_id)
+
+
+@router.get("/scans/{scan_id}/progress")
+def get_scan_progress(
+    scan_id: int,
+    db: Session = Depends(get_db),
+    _principal: AuthenticatedPrincipal = require_role("viewer"),
+):
+    return get_scan_progress_payload(db, scan_id)
 
 
 @router.post("/scans/{scan_id}/cancel")

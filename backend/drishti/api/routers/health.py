@@ -67,3 +67,33 @@ def operations_health(db: Session = Depends(get_db), cfg: Settings = Depends(get
         "integrations": {"total": len(connectors), "test_receiver_active": sum(1 for c in connectors if c["status"] == "test_receiver_active"), "unconfigured_external": sum(1 for c in connectors if c["status"] == "unconfigured_external"), "items": connectors},
         "audit_chain": verify_audit_chain(db),
     }
+
+
+@router.get("/auth/me")
+def get_auth_me(
+    cfg: Settings = Depends(get_request_settings),
+    principal: AuthenticatedPrincipal = require_role("viewer"),
+):
+    """Returns safe identity, role, and deployment authentication mode (never exposes keys/secrets)."""
+    from drishti.api.auth import ROLE_RANK
+    rank = ROLE_RANK.get(principal.role, 1)
+    return {
+        "principal": principal.principal,
+        "role": principal.role,
+        "authenticated": principal.authenticated,
+        "auth_enabled": cfg.effective_auth_enabled,
+        "is_remote": cfg.is_remote,
+        "deployment_mode": cfg.deployment_mode,
+        "permissions": {
+            "can_read": rank >= ROLE_RANK["viewer"],
+            "can_submit_feedback": rank >= ROLE_RANK["analyst"],
+            "can_ingest_sbom": rank >= ROLE_RANK["analyst"],
+            "can_review_threat_matches": rank >= ROLE_RANK["analyst"],
+            "can_approve_feedback": rank >= ROLE_RANK["lead_analyst"],
+            "can_retrain_models": rank >= ROLE_RANK["lead_analyst"],
+            "can_run_scans": rank >= ROLE_RANK["admin"],
+            "can_manage_feeds": rank >= ROLE_RANK["admin"],
+            "can_view_audit": rank >= ROLE_RANK["admin"],
+            "can_manage_schedules": rank >= ROLE_RANK["admin"],
+        },
+    }
